@@ -2,17 +2,9 @@ import jwt from "jsonwebtoken";
 import User from "../models/user.model.js";
 import Customer from "../models/Customer.js";
 import SystemSetting from "../models/SystemSetting.js";
+import { clearAuthCookie } from "../utils/authCookie.js";
 
 const LAST_ACTIVE_THROTTLE_MS = 60 * 1000;
-
-const clearAuthCookie = (res) => {
-  res.clearCookie("token", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-  });
-};
 
 const protect = async (req, res, next) => {
   try {

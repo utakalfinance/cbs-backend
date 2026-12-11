@@ -3,18 +3,11 @@ import User from "../models/user.model.js";
 import Customer from "../models/Customer.js";
 import SystemSetting from "../models/SystemSetting.js";
 import generateToken from "../utils/generateToken.js";
+import { clearAuthCookie, getAuthCookieOptions } from "../utils/authCookie.js";
 import { recordAuditEvent } from "../services/audit.service.js";
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
-
-const cookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax",
-  maxAge: 24 * 60 * 60 * 1000,
-  path: "/",
-};
 
 export const validateStrongPassword = (password) => {
   const pwd = String(password || "");
@@ -204,7 +197,7 @@ export const login = async (req, res) => {
       userAgent: req.get("user-agent") || "",
     });
 
-    res.cookie("token", token, cookieOptions);
+    res.cookie("token", token, getAuthCookieOptions());
 
     return res.status(200).json({
       success: true,
@@ -270,7 +263,7 @@ export const changePassword = async (req, res) => {
     await user.save();
 
     const token = generateToken(user._id, user.tokenVersion);
-    res.cookie("token", token, cookieOptions);
+    res.cookie("token", token, getAuthCookieOptions());
 
     return res.status(200).json({
       success: true,
@@ -301,12 +294,7 @@ export const logout = async (req, res) => {
     userAgent: req.get("user-agent") || "",
   });
 
-  res.clearCookie("token", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-  });
+  clearAuthCookie(res);
 
   return res.status(200).json({
     success: true,
