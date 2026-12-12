@@ -26,6 +26,8 @@ const formatAuthUser = (user) => ({
   email: user.email,
   role: user.role,
   employeeId: user.employeeId,
+  isAssociate: Boolean(user.isAssociate || user.role === "associate"),
+  associateMemberId: user.associateMemberId || "",
   branchCode: user.branchCode || "",
   customerId: user.customer || null,
   mustChangePassword: Boolean(user.mustChangePassword),
@@ -106,7 +108,7 @@ export const login = async (req, res) => {
       });
     }
 
-    if (user.role === "customer" && user.customer) {
+    if ((user.role === "customer" || user.role === "associate") && user.customer) {
       const customer = await Customer.findById(user.customer)
         .select("status portalEnabled")
         .lean();
@@ -176,6 +178,10 @@ export const login = async (req, res) => {
 
     user.failedLoginAttempts = 0;
     user.lockedUntil = null;
+    if (user.role === "associate" && user.customer) {
+      user.role = "customer";
+      user.isAssociate = true;
+    }
     const now = new Date();
     user.lastLogin = now;
     user.lastActiveAt = now;

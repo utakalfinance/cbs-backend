@@ -17,7 +17,7 @@ import {
 const router = express.Router();
 
 const requireCustomerPortal = (req, res, next) => {
-  if (req.user?.role !== "customer" || !req.user?.customer) {
+  if (!["customer", "associate"].includes(req.user?.role) || !req.user?.customer) {
     return res.status(403).json({
       success: false,
       message: "Customer portal access is restricted to customer accounts",

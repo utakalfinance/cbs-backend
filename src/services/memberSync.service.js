@@ -621,6 +621,9 @@ const syncSingleWebsiteMember = async (
       }
 
       const [customer] = await Customer.create([payload], { session });
+      const isAssociateMember =
+        mergedMember?.role === "associate" ||
+        /associate/i.test(String(mergedMember?.membershipType || ""));
 
       const [portalUser] = await User.create(
         [
@@ -629,6 +632,9 @@ const syncSingleWebsiteMember = async (
             email: payload.email,
             password: passwordHash,
             role: "customer",
+            isAssociate: isAssociateMember,
+            ...(isAssociateMember ? { associateMemberId: memberId } : {}),
+            websiteMember: member._id,
             customer: customer._id,
             status: "active",
             mustChangePassword: true,

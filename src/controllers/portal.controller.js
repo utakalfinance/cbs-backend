@@ -16,7 +16,7 @@ import { paiseToRupees } from "../utils/money.js";
 import { createTransfer } from "./transfer.controller.js";
 
 const getOwnedCustomerId = (req) => {
-  if (req.user?.role !== "customer" || !req.user?.customer) {
+  if (!["customer", "associate"].includes(req.user?.role) || !req.user?.customer) {
     return null;
   }
   return req.user.customer;

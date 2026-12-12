@@ -45,10 +45,30 @@ const userSchema = new mongoose.Schema(
         "cashier",
         "employee",
         "auditor",
+        "associate",
         "customer",
       ],
       default: "employee",
       required: true,
+    },
+
+    associateMemberId: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: undefined,
+      sparse: true,
+    },
+
+    isAssociate: {
+      type: Boolean,
+      default: false,
+    },
+
+    websiteMember: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WebsiteMember",
+      default: null,
     },
 
     customer: {

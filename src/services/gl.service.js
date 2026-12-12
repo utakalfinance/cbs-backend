@@ -79,6 +79,14 @@ export const DEFAULT_COA = [
     isSystem: true,
   },
   {
+    accountCode: "2006",
+    accountName: "Agent Commission Payable",
+    category: "liabilities",
+    normalBalance: "credit",
+    description: "Accrued field associate commissions awaiting payout",
+    isSystem: true,
+  },
+  {
     accountCode: "3001",
     accountName: "Share Capital",
     category: "equity",
@@ -116,6 +124,14 @@ export const DEFAULT_COA = [
     category: "expenses",
     normalBalance: "debit",
     description: "Interest paid on customer deposits",
+    isSystem: true,
+  },
+  {
+    accountCode: "5002",
+    accountName: "Agent Commission Expense",
+    category: "expenses",
+    normalBalance: "debit",
+    description: "Commissions paid or accrued to associate collection agents",
     isSystem: true,
   },
 ];
@@ -395,7 +411,7 @@ const DEFAULT_COA_BY_CODE = new Map(
   DEFAULT_COA.map((item) => [item.accountCode, item])
 );
 
-const ensureGLAccountsByCodes = async (codes, userId, session = null) => {
+export const ensureGLAccountsByCodes = async (codes, userId, session = null) => {
   const uniqueCodes = Array.from(new Set(codes));
   const query = GLAccount.find({ accountCode: { $in: uniqueCodes } });
   if (session) query.session(session);

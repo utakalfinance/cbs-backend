@@ -65,7 +65,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    if (user.role === "customer" && user.customer) {
+    if (["customer", "associate"].includes(user.role) && user.customer) {
       const customer = await Customer.findById(user.customer)
         .select("status portalEnabled")
         .lean();

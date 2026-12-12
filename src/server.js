@@ -27,6 +27,7 @@ import settingsRoutes from "./routes/settings.routes.js";
 import portalRoutes from "./routes/portal.routes.js";
 import integrationRoutes from "./routes/integration.routes.js";
 import memberRoutes from "./routes/member.routes.js";
+import dailyCollectionRoutes from "./routes/dailyCollection.routes.js";
 import { auditMiddleware } from "./middleware/audit.middleware.js";
 import { startLoanEodScheduler } from "./services/loanEod.service.js";
 import { startMemberSyncWorker } from "./services/memberSync.service.js";
@@ -115,6 +116,7 @@ app.use("/api/deposits", financialMutationLimiter);
 app.use("/api/withdrawals", financialMutationLimiter);
 app.use("/api/transfers", financialMutationLimiter);
 app.use("/api/portal/transfers", financialMutationLimiter);
+app.use("/api/daily-collections", financialMutationLimiter);
 app.use(auditMiddleware);
 app.use("/api/auth", authRoutes);
 app.use("/api/customers", customerRoutes);
@@ -135,6 +137,7 @@ app.use("/api/settings", settingsRoutes);
 app.use("/api/portal", portalRoutes);
 app.use("/api/integrations", integrationRoutes);
 app.use("/api/members", memberRoutes);
+app.use("/api/daily-collections", dailyCollectionRoutes);
 
 // Health check
 app.get("/api/health", (req, res) => {
