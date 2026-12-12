@@ -51,3 +51,6 @@ export const paiseToRupees = (paise) => {
 
   return paise / 100;
 };
+
+export const formatRupeesLabel = (paise) =>
+  `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;

@@ -19,7 +19,7 @@ import {
   generateTemporaryPortalPassword,
   validateCurrentAddressAndProof,
   validateCustomerTypeAndAge,
-} from "./customer.controller.js";
+} from "../services/customerHelpers.service.js";
 
 const MIN_MEMBERSHIP_FEE_INR = 200;
 

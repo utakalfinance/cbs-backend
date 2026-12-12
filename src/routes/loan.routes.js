@@ -9,6 +9,8 @@ import {
   createLoanProduct,
   updateLoanProduct,
   updateLoanProductStatus,
+} from "../controllers/loanProduct.controller.js";
+import {
   applyForLoan,
   getLoans,
   getLoanById,

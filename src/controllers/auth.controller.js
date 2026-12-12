@@ -5,6 +5,7 @@ import SystemSetting from "../models/SystemSetting.js";
 import generateToken from "../utils/generateToken.js";
 import { clearAuthCookie, getAuthCookieOptions } from "../utils/authCookie.js";
 import { recordAuditEvent } from "../services/audit.service.js";
+import { getPermissionsForRole } from "../config/permissions.js";
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
@@ -20,19 +21,23 @@ export const validateStrongPassword = (password) => {
   return null;
 };
 
-const formatAuthUser = (user) => ({
-  id: user._id,
-  name: user.name,
-  email: user.email,
-  role: user.role,
-  employeeId: user.employeeId,
-  isAssociate: Boolean(user.isAssociate || user.role === "associate"),
-  associateMemberId: user.associateMemberId || "",
-  branchCode: user.branchCode || "",
-  customerId: user.customer || null,
-  mustChangePassword: Boolean(user.mustChangePassword),
-  lastLogin: user.lastLogin || null,
-});
+const formatAuthUser = (user) => {
+  const isAssociate = Boolean(user.isAssociate || user.role === "associate");
+  return {
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    employeeId: user.employeeId,
+    isAssociate,
+    associateMemberId: user.associateMemberId || "",
+    branchCode: user.branchCode || "",
+    customerId: user.customer || null,
+    mustChangePassword: Boolean(user.mustChangePassword),
+    lastLogin: user.lastLogin || null,
+    permissions: getPermissionsForRole(user.role, { isAssociate }),
+  };
+};
 
 export const login = async (req, res) => {
   try {

@@ -291,3 +291,14 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.PORTAL_BENEFICIARIES,
   ],
 };
+
+export const getPermissionsForRole = (role, { isAssociate = false } = {}) => {
+  if (role === "super_admin") {
+    return ["*", ...(ROLE_PERMISSIONS.super_admin || [])];
+  }
+  const base = ROLE_PERMISSIONS[role] || [];
+  if (role === "customer" && isAssociate) {
+    return Array.from(new Set([...base, ...(ROLE_PERMISSIONS.associate || [])]));
+  }
+  return base;
+};
