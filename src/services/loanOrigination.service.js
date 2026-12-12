@@ -23,10 +23,10 @@ import {
 import { generateReferenceCode } from "../utils/generateReferenceCode.js";
 import { generateTransactionReference } from "../utils/generateTransactionReference.js";
 import {
-  deleteEncryptedKycDocument,
-  readEncryptedKycDocument,
-  saveEncryptedKycDocument,
-} from "../utils/kycStorage.js";
+  deleteEncryptedDocument,
+  readEncryptedDocument,
+  saveEncryptedDocument,
+} from "../utils/documentStorage.js";
 import { paiseToRupees, rupeesToPaise } from "../utils/money.js";
 
 export const applyLoanApplication = async ({ body, user }) => {
@@ -349,8 +349,9 @@ export const applyLoanApplication = async ({ body, user }) => {
       };
 
       if (d?.contentBase64) {
-        const saved = await saveEncryptedKycDocument({
-          customerCode: loanNumber,
+        const saved = await saveEncryptedDocument({
+          category: "loan-documents",
+          entityCode: loanNumber,
           fileName: d.fileName || `${docType}.pdf`,
           mimeType: d.mimeType,
           contentBase64: d.contentBase64,
@@ -414,7 +415,7 @@ export const applyLoanApplication = async ({ body, user }) => {
     return Loan.findById(loan._id).populate(LOAN_POPULATE);
   } catch (error) {
     for (const key of savedStorageKeys) {
-      await deleteEncryptedKycDocument(key).catch(() => {});
+      await deleteEncryptedDocument(key).catch(() => {});
     }
     throw error;
   }
@@ -615,8 +616,9 @@ export const uploadLoanDoc = async ({ id, body, userId }) => {
     throw new LedgerError("Loan not found", 404);
   }
 
-  const saved = await saveEncryptedKycDocument({
-    customerCode: loan.loanNumber,
+  const saved = await saveEncryptedDocument({
+    category: "loan-documents",
+    entityCode: loan.loanNumber,
     fileName: fileName || `${documentType.trim()}.pdf`,
     mimeType,
     contentBase64,
@@ -654,7 +656,7 @@ export const fetchLoanDocFile = async ({ id, docId }) => {
     throw new LedgerError("Stored document file not found", 404);
   }
 
-  const fileBuf = await readEncryptedKycDocument(doc.storageKey);
+  const fileBuf = await readEncryptedDocument(doc.storageKey);
   return { loan, doc, fileBuf };
 };
 

@@ -3,6 +3,7 @@ import Account from "../models/Account.js";
 import Customer from "../models/Customer.js";
 import Loan from "../models/Loan.js";
 import RecurringDeposit from "../models/RecurringDeposit.js";
+import SavingsProduct from "../models/SavingsProduct.js";
 import TermDepositProduct from "../models/TermDepositProduct.js";
 import User from "../models/user.model.js";
 import WebsiteMember from "../models/WebsiteMember.js";
@@ -246,7 +247,7 @@ export const lookupCustomerTargets = async ({ customerId, search = "", user }) =
 
   await ensureDefaultTermDepositProducts(user._id);
 
-  const [customer, accounts, rds, loans, tdProducts] = await Promise.all([
+  const [customer, accounts, rds, loans, tdProducts, defaultSavings] = await Promise.all([
     Customer.findById(customerId)
       .select("customerCode fullName phone homeBranch status")
       .populate("homeBranch", "branchCode branchName")
@@ -270,6 +271,9 @@ export const lookupCustomerTargets = async ({ customerId, search = "", user }) =
       .lean(),
     TermDepositProduct.find({ depositType: "rd", status: "active" })
       .select("productCode tenureMonths agentCommissionPercent")
+      .lean(),
+    SavingsProduct.findOne({ isDefault: true })
+      .select("agentCommissionPercent")
       .lean(),
   ]);
 
@@ -338,7 +342,11 @@ export const lookupCustomerTargets = async ({ customerId, search = "", user }) =
       _id: a._id,
       accountNumber: a.accountNumber,
       productName: a.savingsProduct?.productName || "Savings",
-      commissionPercent: Number(a.savingsProduct?.agentCommissionPercent || 0),
+      commissionPercent: Number(
+        a.savingsProduct?.agentCommissionPercent ??
+          defaultSavings?.agentCommissionPercent ??
+          0
+      ),
     })),
     recurringDeposits: rdTargets,
     loans: loanTargets,

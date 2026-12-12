@@ -5,9 +5,9 @@ import Customer from "../models/Customer.js";
 import User from "../models/user.model.js";
 import { sendPortalTemporaryPasswordEmail } from "../utils/emailService.js";
 import {
-  deleteEncryptedKycDocument,
-  saveEncryptedKycDocument,
-} from "../utils/kycStorage.js";
+  deleteEncryptedDocument,
+  saveEncryptedDocument,
+} from "../utils/documentStorage.js";
 import {
   isValidAadhaar,
   isValidPan,
@@ -373,8 +373,9 @@ export const onboardPaidMember = async (req, res) => {
             err.statusCode = 400;
             throw err;
           }
-          const stored = await saveEncryptedKycDocument({
-            customerCode: customer.customerCode,
+          const stored = await saveEncryptedDocument({
+            category: "kyc-documents",
+            entityCode: customer.customerCode,
             fileName: docItem.fileName || `${docItem.docType}.jpg`,
             mimeType: docItem.mimeType,
             contentBase64: docItem.contentBase64,
@@ -430,7 +431,7 @@ export const onboardPaidMember = async (req, res) => {
     });
   } catch (error) {
     for (const key of savedStorageKeys) {
-      await deleteEncryptedKycDocument(key);
+      await deleteEncryptedDocument(key);
     }
 
     if (error?.code === 11000) {

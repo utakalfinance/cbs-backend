@@ -16,10 +16,10 @@ import {
 import { LedgerError } from "./ledger.service.js";
 import { sendPortalTemporaryPasswordEmail } from "../utils/emailService.js";
 import {
-  deleteEncryptedKycDocument,
-  readEncryptedKycDocument,
-  saveEncryptedKycDocument,
-} from "../utils/kycStorage.js";
+  deleteEncryptedDocument,
+  readEncryptedDocument,
+  saveEncryptedDocument,
+} from "../utils/documentStorage.js";
 
 export const decideCustomerOnboarding = async ({
   id,
@@ -110,8 +110,9 @@ export const uploadKycDocumentForCustomer = async ({ id, body, user }) => {
 
   await assertCustomerBranchAccess(user, customer);
 
-  const savedFile = await saveEncryptedKycDocument({
-    customerCode: customer.customerCode,
+  const savedFile = await saveEncryptedDocument({
+    category: "kyc-documents",
+    entityCode: customer.customerCode,
     fileName,
     mimeType,
     contentBase64,
@@ -183,7 +184,7 @@ export const fetchCustomerKycDocFile = async ({ id, docId, user }) => {
     throw new LedgerError("KYC document not found.", 404);
   }
 
-  const fileBuf = await readEncryptedKycDocument(doc.storageKey);
+  const fileBuf = await readEncryptedDocument(doc.storageKey);
   return { customer, doc, fileBuf };
 };
 
@@ -218,7 +219,7 @@ export const removeCustomerKycDoc = async ({ id, docId, user }) => {
   doc.deleteOne();
   customer.updatedBy = user._id;
   await customer.save();
-  await deleteEncryptedKycDocument(storageKey);
+  await deleteEncryptedDocument(storageKey);
 
   const populated = await populateCustomerQuery(Customer.findById(customer._id));
   return formatCustomerSafe(populated);

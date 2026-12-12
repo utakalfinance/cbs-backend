@@ -60,6 +60,7 @@ const journalEntrySchema = new mongoose.Schema(
         "clearing",
         "settlement",
         "reversal",
+        "system",
       ],
       default: "manual",
       index: true,

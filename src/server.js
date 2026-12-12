@@ -31,6 +31,7 @@ import dailyCollectionRoutes from "./routes/dailyCollection.routes.js";
 import { auditMiddleware } from "./middleware/audit.middleware.js";
 import { startLoanEodScheduler } from "./services/loanEod.service.js";
 import { startMemberSyncWorker } from "./services/memberSync.service.js";
+import { ensureStorageDirectories } from "./utils/documentStorage.js";
 
 dotenv.config();
 
@@ -152,6 +153,7 @@ app.get("/api/health", (req, res) => {
 const PORT = process.env.PORT || 5002;
 
 const startServer = async () => {
+  await ensureStorageDirectories();
   await connectDB();
   startLoanEodScheduler();
   startMemberSyncWorker();
