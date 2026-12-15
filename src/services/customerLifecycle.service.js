@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import Branch from "../models/Branch.js";
 import Customer from "../models/Customer.js";
 import User from "../models/user.model.js";
+import WebsiteMember from "../models/WebsiteMember.js";
 import {
   assertCustomerBranchAccess,
   assertNoBlockingProductsForClosure,
@@ -16,10 +17,62 @@ import {
 import { LedgerError } from "./ledger.service.js";
 import { sendPortalTemporaryPasswordEmail } from "../utils/emailService.js";
 import {
+  maskAadhaar,
+  maskDocumentNumber,
+  maskPan,
+} from "../utils/piiCrypto.js";
+import {
   deleteEncryptedDocument,
   readEncryptedDocument,
   saveEncryptedDocument,
 } from "../utils/documentStorage.js";
+
+const ROOT_OVD_DOC_TYPES = new Set([
+  "aadhaar",
+  "passport",
+  "voter_id",
+  "driving_license",
+  "nrega_job_card",
+  "npr_letter",
+]);
+
+const formatDocMaskedRef = (docType, rawRef = "") => {
+  const clean = String(rawRef || "").trim();
+  if (!clean) return "";
+  if (/[*X]/i.test(clean)) return clean;
+  if (docType === "aadhaar") return maskAadhaar(clean);
+  if (docType === "pan") return maskPan(clean);
+  return maskDocumentNumber(clean);
+};
+
+const syncCustomerOvdRefFromDocument = (
+  customer,
+  { docCategory, docType, maskedNumber }
+) => {
+  if (docCategory !== "identity") return;
+  const displayRef = formatDocMaskedRef(docType, maskedNumber);
+  if (!displayRef) return;
+
+  if (
+    docType === "aadhaar" &&
+    !customer.aadhaarMasked?.trim() &&
+    !customer.aadhaarNumber?.trim()
+  ) {
+    customer.aadhaarMasked = displayRef;
+  } else if (
+    docType === "pan" &&
+    !customer.panMasked?.trim() &&
+    !customer.panNumber?.trim()
+  ) {
+    customer.panMasked = displayRef;
+  } else if (
+    ROOT_OVD_DOC_TYPES.has(docType) &&
+    (!customer.kycDocumentType?.trim() || !customer.kycDocumentMasked?.trim())
+  ) {
+    customer.kycDocumentType = docType;
+    customer.kycDocumentMasked = displayRef;
+  }
+};
 
 export const decideCustomerOnboarding = async ({
   id,
@@ -125,15 +178,23 @@ export const uploadKycDocumentForCustomer = async ({ id, body, user }) => {
         ? "signature"
         : docCategory;
 
+  const formattedRef = formatDocMaskedRef(docType, maskedNumber);
+
   customer.kycDocuments.push({
     docCategory: resolvedCategory,
     docType,
-    maskedNumber: String(maskedNumber || "").trim(),
+    maskedNumber: formattedRef,
     fileName: savedFile.fileName,
     mimeType: savedFile.mimeType,
     storageKey: savedFile.storageKey,
     uploadedBy: user._id,
     uploadedAt: new Date(),
+  });
+
+  syncCustomerOvdRefFromDocument(customer, {
+    docCategory: resolvedCategory,
+    docType,
+    maskedNumber: formattedRef,
   });
 
   if (customer.kycStatus === "verified") {
@@ -579,6 +640,22 @@ export const provisionPortalAccessForCustomer = async ({ id, email, user }) => {
           );
         }
 
+        let isAssociateMember = false;
+        let websiteMemberId = null;
+        if (customer.membershipId) {
+          const wm = await WebsiteMember.findOne({
+            memberId: customer.membershipId,
+          })
+            .select("_id role membershipType")
+            .lean();
+          if (wm) {
+            websiteMemberId = wm._id;
+            isAssociateMember =
+              wm.role === "associate" ||
+              /associate/i.test(String(wm.membershipType || ""));
+          }
+        }
+
         const [portalUser] = await User.create(
           [
             {
@@ -586,6 +663,11 @@ export const provisionPortalAccessForCustomer = async ({ id, email, user }) => {
               email: resolvedEmail,
               password: passwordHash,
               role: "customer",
+              isAssociate: isAssociateMember,
+              ...(isAssociateMember
+                ? { associateMemberId: customer.membershipId }
+                : {}),
+              ...(websiteMemberId ? { websiteMember: websiteMemberId } : {}),
               customer: customer._id,
               status: "active",
               mustChangePassword: true,
@@ -678,11 +760,10 @@ export const setCustomerPortalStatus = async ({ id, portalEnabled, user }) => {
 
       if (
         portalEnabled &&
-        (customer.status !== "active" ||
-          (customer.kycStatus !== "verified" && customer.membershipStatus !== "active"))
+        (customer.status !== "active" || customer.kycStatus !== "verified")
       ) {
         throw new LedgerError(
-          "Customer must be active with verified KYC or active paid membership before activating portal access.",
+          "Customer must be active with verified KYC before activating NetBanking portal access.",
           400
         );
       }
@@ -716,6 +797,8 @@ export const changeCustomerKycStatus = async ({
   kycStatus,
   rejectionReason = "",
   kycMode = "",
+  ovdRef = "",
+  ovdDocType = "",
   user,
 }) => {
   assertValidObjectId(id);
@@ -776,11 +859,38 @@ export const changeCustomerKycStatus = async ({
       );
     }
 
+    const identityDoc = docs.find(
+      (d) => d.docCategory === "identity" && d.reviewStatus !== "rejected"
+    );
+    let identityDocWithRef = docs.find(
+      (d) =>
+        d.docCategory === "identity" &&
+        d.reviewStatus !== "rejected" &&
+        Boolean(d.maskedNumber?.trim())
+    );
+
+    const cleanOvdRef = String(ovdRef || "").trim();
+    if (!identityDocWithRef && cleanOvdRef && identityDoc) {
+      const resolvedType = String(ovdDocType || identityDoc.docType || "aadhaar").trim();
+      const formattedRef = formatDocMaskedRef(resolvedType, cleanOvdRef);
+      if (formattedRef) {
+        identityDoc.maskedNumber = formattedRef;
+        identityDocWithRef = identityDoc;
+      }
+    }
+
+    if (identityDocWithRef) {
+      syncCustomerOvdRefFromDocument(customer, identityDocWithRef);
+    }
+
     const hasIdDetails =
       Boolean(customer.aadhaarNumber?.trim() || customer.aadhaarMasked?.trim()) ||
       Boolean(customer.panNumber?.trim() || customer.panMasked?.trim()) ||
       (Boolean(customer.kycDocumentType?.trim()) &&
-        Boolean(customer.kycDocumentNumber?.trim() || customer.kycDocumentMasked?.trim()));
+        Boolean(
+          customer.kycDocumentNumber?.trim() || customer.kycDocumentMasked?.trim()
+        )) ||
+      Boolean(identityDocWithRef);
 
     if (!hasIdDetails) {
       throw new LedgerError(
@@ -820,6 +930,19 @@ export const changeCustomerKycStatus = async ({
     customer.kycNextReviewDate = nextReview;
     customer.kycRejectionReason = "";
     if (kycMode) customer.kycMode = kycMode;
+
+    if (
+      customer.status === "pending_approval" ||
+      customer.approvalStatus === "pending"
+    ) {
+      customer.status = "active";
+      customer.approvalStatus = "approved";
+      customer.approvedBy = user._id;
+      customer.approvedAt = now;
+      customer.statusReason = "Activated upon KYC verification";
+      customer.statusChangedAt = now;
+      customer.statusChangedBy = user._id;
+    }
   } else if (kycStatus === "rejected") {
     const cleanReason = String(rejectionReason || "").trim();
     if (cleanReason.length < 5) {

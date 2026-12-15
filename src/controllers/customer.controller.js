@@ -472,12 +472,20 @@ export const toggleCustomerPortalStatus = async (req, res) => {
 // VERIFY OR REJECT CUSTOMER KYC (WITH MAKER-CHECKER & MANDATORY REJECTION REASON)
 export const updateCustomerKycStatus = async (req, res) => {
   try {
-    const { kycStatus, rejectionReason = "", kycMode = "" } = req.body;
+    const {
+      kycStatus,
+      rejectionReason = "",
+      kycMode = "",
+      ovdRef = "",
+      ovdDocType = "",
+    } = req.body;
     const data = await changeCustomerKycStatus({
       id: req.params.id,
       kycStatus,
       rejectionReason,
       kycMode,
+      ovdRef,
+      ovdDocType,
       user: req.user,
     });
 

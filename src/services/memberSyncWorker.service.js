@@ -1,13 +1,7 @@
-import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import Customer from "../models/Customer.js";
-import User from "../models/user.model.js";
 import WebsiteMember from "../models/WebsiteMember.js";
-import { sendPortalTemporaryPasswordEmail } from "../utils/emailService.js";
-import {
-  assertUniqueCustomerIdentifiers,
-  generateTemporaryPortalPassword,
-} from "./customerHelpers.service.js";
+import { assertUniqueCustomerIdentifiers } from "./customerHelpers.service.js";
 import { trimSlice } from "./memberFieldNormalization.service.js";
 import {
   findLinkedApplicationForMember,
@@ -98,31 +92,16 @@ const syncSingleWebsiteMember = async (
       aadhaarNumber: payload.aadhaarNumber,
       panNumber: payload.panNumber,
     });
-
-    const userEmailClash = await User.findOne({ email: payload.email })
-      .select("_id")
-      .lean();
-    if (userEmailClash) {
-      markMemberSkipped(
-        memberId,
-        versionKey,
-        `Email (${payload.email}) is already registered to an existing CBS user account.`
-      );
-      return "failed";
-    }
   } catch (err) {
     markMemberSkipped(memberId, versionKey, err.message || "Identifier conflict.");
     return "failed";
   }
 
-  const temporaryPassword = generateTemporaryPortalPassword();
   const session = await mongoose.startSession();
   let createdCustomer = null;
   let alreadySynced = false;
 
   try {
-    const passwordHash = await bcrypt.hash(temporaryPassword, 10);
-
     await session.withTransaction(async () => {
       const existingCustomer = await Customer.findOne({
         membershipId: memberId,
@@ -136,31 +115,10 @@ const syncSingleWebsiteMember = async (
         return;
       }
 
-      const [customer] = await Customer.create([payload], { session });
-      const isAssociateMember =
-        mergedMember?.role === "associate" ||
-        /associate/i.test(String(mergedMember?.membershipType || ""));
-
-      const [portalUser] = await User.create(
-        [
-          {
-            name: customer.fullName,
-            email: payload.email,
-            password: passwordHash,
-            role: "customer",
-            isAssociate: isAssociateMember,
-            ...(isAssociateMember ? { associateMemberId: memberId } : {}),
-            websiteMember: member._id,
-            customer: customer._id,
-            status: "active",
-            mustChangePassword: true,
-          },
-        ],
+      const [customer] = await Customer.create(
+        [{ ...payload, portalEnabled: false }],
         { session }
       );
-
-      customer.user = portalUser._id;
-      await customer.save({ session });
       createdCustomer = customer;
     });
   } catch (err) {
@@ -188,16 +146,8 @@ const syncSingleWebsiteMember = async (
 
   skippedMemberCache.delete(memberId);
 
-  const emailResult = await sendPortalTemporaryPasswordEmail({
-    to: payload.email,
-    customerName: createdCustomer.fullName,
-    customerCode: createdCustomer.customerCode,
-    temporaryPassword,
-    isReset: false,
-  });
-
   console.log(
-    `[member-sync] Synced member ${memberId} -> customer ${createdCustomer.customerCode} (email: ${emailResult?.delivered ? "sent" : emailResult?.mode || "failed"})`
+    `[member-sync] Synced member ${memberId} -> customer ${createdCustomer.customerCode} (KYC pending; NetBanking deferred until KYC verification)`
   );
 
   return "synced";

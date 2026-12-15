@@ -55,6 +55,26 @@ const resolveActiveManagerId = async (managerId, session = null) => {
   return managerUser._id;
 };
 
+const syncAssignedManagerBranch = async ({
+  managerId,
+  branchCode,
+  branchName,
+  session = null,
+}) => {
+  if (!managerId || !branchCode) return;
+  const opts = session ? { session } : {};
+  await User.findByIdAndUpdate(
+    managerId,
+    { $set: { branchCode } },
+    opts
+  );
+  await Employee.updateOne(
+    { user: managerId },
+    { $set: { branchCode, branchName } },
+    opts
+  );
+};
+
 const rethrowBranchPersistenceError = (error) => {
   if (error?.name === "ValidationError") {
     const firstMsg =
@@ -121,34 +141,58 @@ export const createBranchForUser = async ({ body, userId }) => {
   const managerId = manager ? await resolveActiveManagerId(manager) : null;
   const resolvedCashLimitPaise = parseCashLimitPaise(cashLimit, cashLimitPaise);
 
+  const session = await mongoose.startSession();
   try {
-    const branch = await Branch.create({
-      branchCode: normalizedCode,
-      branchName: branchName.trim(),
-      ifscCode: normalizedIfsc,
-      micrCode: micrCode?.trim() || undefined,
-      branchType: resolvedIsHeadOffice ? "head_office" : branchType,
-      isHeadOffice: resolvedIsHeadOffice,
-      phone: phone.trim(),
-      email: email.trim().toLowerCase(),
-      address: {
-        line1: address.line1.trim(),
-        city: address.city.trim(),
-        state: address.state.trim(),
-        pincode: address.pincode.trim(),
-      },
-      manager: managerId,
-      openingDate: openingDate ? new Date(openingDate) : new Date(),
-      workingHours: workingHours?.trim() || undefined,
-      ...(resolvedCashLimitPaise !== undefined
-        ? { cashLimitPaise: resolvedCashLimitPaise }
-        : {}),
-      createdBy: userId,
+    let createdBranch;
+    await session.withTransaction(async () => {
+      const [branch] = await Branch.create(
+        [
+          {
+            branchCode: normalizedCode,
+            branchName: branchName.trim(),
+            ifscCode: normalizedIfsc,
+            micrCode: micrCode?.trim() || undefined,
+            branchType: resolvedIsHeadOffice ? "head_office" : branchType,
+            isHeadOffice: resolvedIsHeadOffice,
+            phone: phone.trim(),
+            email: email.trim().toLowerCase(),
+            address: {
+              line1: address.line1.trim(),
+              city: address.city.trim(),
+              state: address.state.trim(),
+              pincode: address.pincode.trim(),
+            },
+            manager: managerId,
+            openingDate: openingDate ? new Date(openingDate) : new Date(),
+            workingHours: workingHours?.trim() || undefined,
+            ...(resolvedCashLimitPaise !== undefined
+              ? { cashLimitPaise: resolvedCashLimitPaise }
+              : {}),
+            createdBy: userId,
+          },
+        ],
+        { session }
+      );
+
+      if (managerId) {
+        await syncAssignedManagerBranch({
+          managerId,
+          branchCode: branch.branchCode,
+          branchName: branch.branchName,
+          session,
+        });
+      }
+
+      createdBranch = await Branch.findById(branch._id)
+        .populate(BRANCH_POPULATE)
+        .session(session);
     });
 
-    return Branch.findById(branch._id).populate(BRANCH_POPULATE);
+    return createdBranch;
   } catch (error) {
     rethrowBranchPersistenceError(error);
+  } finally {
+    await session.endSession();
   }
 };
 
@@ -392,6 +436,15 @@ export const updateBranchForUser = async ({ id, body, user }) => {
             { session }
           );
         }
+      }
+
+      if (existing.manager) {
+        await syncAssignedManagerBranch({
+          managerId: existing.manager,
+          branchCode: existing.branchCode,
+          branchName: existing.branchName,
+          session,
+        });
       }
 
       updatedBranch = await Branch.findById(existing._id)

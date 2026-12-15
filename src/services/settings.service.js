@@ -5,11 +5,11 @@ import { paiseToRupees, rupeesToPaise } from "../utils/money.js";
 export const DEFAULT_SETTINGS = {
   institution: {
     bankName: "Utkal Finance Nidhi Ltd.",
-    shortName: "Nidhi Bank",
-    registrationNumber: "NIDHI-CIN-U65999DL2026PLC0001",
-    defaultIfscPrefix: "NIDH",
+    shortName: "Utkal Finance ",
+    registrationNumber: "UTKL-CIN-U65999DL2026PLC0001",
+    defaultIfscPrefix: "UTKL",
     defaultCurrency: "INR",
-    supportEmail: "support@nidhibank.com",
+    supportEmail: "support@utkalfinance.com",
     supportPhone: "9876543210",
     financialYearStartMonth: 4,
   },

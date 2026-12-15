@@ -1,9 +1,6 @@
-import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import Branch from "../models/Branch.js";
 import Customer from "../models/Customer.js";
-import User from "../models/user.model.js";
-import { sendPortalTemporaryPasswordEmail } from "../utils/emailService.js";
 import {
   deleteEncryptedDocument,
   saveEncryptedDocument,
@@ -258,16 +255,6 @@ export const onboardPaidMember = async (req, res) => {
       aadhaarNumber: resolvedAadhaarNumber,
       panNumber: resolvedPanNumber,
     });
-
-    const userEmailClash = await User.findOne({ email: normalizedEmail })
-      .select("_id")
-      .lean();
-    if (userEmailClash) {
-      return res.status(409).json({
-        success: false,
-        message: "Email is already registered to an existing CBS user account.",
-      });
-    }
   } catch (err) {
     return res.status(err.statusCode || 409).json({
       success: false,
@@ -285,14 +272,11 @@ export const onboardPaidMember = async (req, res) => {
     });
   }
 
-  const temporaryPassword = generateTemporaryPortalPassword();
   const savedStorageKeys = [];
   const session = await mongoose.startSession();
   let createdCustomer = null;
 
   try {
-    const passwordHash = await bcrypt.hash(temporaryPassword, 10);
-
     await session.withTransaction(async () => {
       const now = new Date();
       const paidDate = paidAt ? new Date(paidAt) : now;
@@ -328,12 +312,12 @@ export const onboardPaidMember = async (req, res) => {
             guardian,
             consentAccepted: Boolean(consentAccepted),
             consentAcceptedAt: consentAccepted ? now : null,
-            status: "active",
-            approvalStatus: "approved",
-            approvedAt: now,
-            statusReason: "Auto-activated via Utkal Finance membership payment",
+            status: "pending_approval",
+            approvalStatus: "pending",
+            approvedAt: null,
+            statusReason: "Onboarded via Utkal Finance membership payment — awaiting KYC verification",
             kycStatus: "pending",
-            portalEnabled: true,
+            portalEnabled: false,
             membershipId: cleanMembershipId,
             membershipStatus: "active",
             membershipFeeAmount: parsedAmount,
@@ -346,23 +330,6 @@ export const onboardPaidMember = async (req, res) => {
         ],
         { session }
       );
-
-      const [portalUser] = await User.create(
-        [
-          {
-            name: customer.fullName,
-            email: normalizedEmail,
-            password: passwordHash,
-            role: "customer",
-            customer: customer._id,
-            status: "active",
-            mustChangePassword: true,
-          },
-        ],
-        { session }
-      );
-
-      customer.user = portalUser._id;
 
       if (Array.isArray(kycDocuments) && kycDocuments.length > 0) {
         for (const docItem of kycDocuments) {
@@ -391,7 +358,7 @@ export const onboardPaidMember = async (req, res) => {
             fileName: stored.fileName,
             mimeType: stored.mimeType,
             storageKey: stored.storageKey,
-            uploadedBy: portalUser._id,
+            uploadedBy: null,
             uploadedAt: now,
             reviewStatus: "pending",
           });
@@ -402,31 +369,22 @@ export const onboardPaidMember = async (req, res) => {
       createdCustomer = customer;
     });
 
-    const emailResult = await sendPortalTemporaryPasswordEmail({
-      to: normalizedEmail,
-      customerName: createdCustomer.fullName,
-      customerCode: createdCustomer.customerCode,
-      temporaryPassword,
-      isReset: false,
-    });
-
     res.locals.auditMetadata = {
       membershipId: cleanMembershipId,
       customerCode: createdCustomer.customerCode,
-      emailSent: Boolean(emailResult?.delivered),
-      emailMode: emailResult?.mode || "unknown",
+      emailSent: false,
+      portalProvisioned: false,
     };
 
     return res.status(201).json({
       success: true,
       alreadyOnboarded: false,
-      message: emailResult?.delivered
-        ? "Member onboarded as active customer with pending KYC; temporary password emailed."
-        : "Member onboarded as active customer with pending KYC; temporary password email delivery failed or unconfigured.",
+      message:
+        "Member onboarded as active customer with pending KYC. NetBanking credentials will be issued after KYC verification.",
       data: {
         ...formatOnboardingSummary(createdCustomer),
-        emailSent: Boolean(emailResult?.delivered),
-        emailReason: emailResult?.delivered ? "" : emailResult?.reason || "",
+        emailSent: false,
+        emailReason: "Deferred until KYC verification",
       },
     });
   } catch (error) {
