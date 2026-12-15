@@ -1,5 +1,6 @@
 import { handleServiceError } from "../services/makerChecker.service.js";
 import {
+  buildPortalAccountStatementPdf,
   createPortalBeneficiaryForUser,
   fetchPortalAccountStatement,
   fetchPortalBeneficiaries,
@@ -30,12 +31,44 @@ export const getPortalAccountStatement = async (req, res) => {
     const data = await fetchPortalAccountStatement({
       user: req.user,
       accountId: req.params.accountId,
+      query: req.query,
     });
     return res.status(200).json({ success: true, data });
   } catch (error) {
     return handleServiceError(res, error, {
       logLabel: "Get portal account statement error:",
       fallbackMessage: "Failed to load account statement",
+      useErrorMessage: true,
+    });
+  }
+};
+
+export const getPortalAccountStatementPdf = async (req, res) => {
+  try {
+    const { buffer, fileName, accountNumber, entryCount } =
+      await buildPortalAccountStatementPdf({
+        user: req.user,
+        accountId: req.params.accountId,
+        query: req.query,
+      });
+
+    res.locals.auditMetadata = {
+      action: "PORTAL_STATEMENT_PDF_DOWNLOADED",
+      accountNumber,
+      entryCount,
+    };
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${fileName}"`
+    );
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).send(buffer);
+  } catch (error) {
+    return handleServiceError(res, error, {
+      logLabel: "Get portal statement PDF error:",
+      fallbackMessage: "Failed to generate password-protected statement PDF",
       useErrorMessage: true,
     });
   }

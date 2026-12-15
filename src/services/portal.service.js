@@ -8,6 +8,7 @@ import RecurringDeposit from "../models/RecurringDeposit.js";
 import Transfer from "../models/Transfer.js";
 import { LedgerError } from "../utils/LedgerError.js";
 import { paiseToRupees } from "../utils/money.js";
+import { buildProtectedStatementPdfBuffer } from "../utils/statementPdf.js";
 import {
   getAccountBalanceBreakdownPaise,
   getAccountBalanceBreakdownsBatch,
@@ -124,34 +125,18 @@ export const fetchPortalOverview = async (user) => {
       return (b.balancePaise || 0) - (a.balancePaise || 0);
     });
 
-  const [recentTransfers, recentLedgerEntries] = accountIds.length
-    ? await Promise.all([
-        Transfer.find({
-          $or: [
-            { fromAccount: { $in: accountIds } },
-            { toAccount: { $in: accountIds } },
-          ],
-        })
-          .populate("fromAccount", "accountNumber")
-          .populate("toAccount", "accountNumber")
-          .populate(
-            "beneficiary",
-            "beneficiaryName transferChannel accountNumber upiId"
-          )
-          .sort({ createdAt: -1 })
-          .limit(8)
-          .lean(),
-        LedgerEntry.find({ account: { $in: accountIds } })
-          .populate("account", "accountNumber accountType")
-          .populate(
-            "transaction",
-            "referenceNumber transactionType description status approvedAt"
-          )
-          .sort({ postedAt: -1, _id: -1 })
-          .limit(8)
-          .lean(),
-      ])
-    : [[], []];
+  const recentTransfers = [];
+  const recentLedgerEntries = accountIds.length
+    ? await LedgerEntry.find({ account: { $in: accountIds } })
+        .populate("account", "accountNumber accountType")
+        .populate(
+          "transaction",
+          "referenceNumber transactionType description status approvedAt"
+        )
+        .sort({ postedAt: -1, _id: -1 })
+        .limit(8)
+        .lean()
+    : [];
 
   const recentTransactions = recentLedgerEntries.map((entry) => ({
     ...entry,
@@ -201,9 +186,28 @@ export const fetchPortalOverview = async (user) => {
   };
 };
 
-export const fetchPortalAccountStatement = async ({ user, accountId }) => {
+export const fetchPortalAccountStatement = async ({
+  user,
+  accountId,
+  query = {},
+}) => {
   const customerId = getOwnedCustomerId(user);
   assertValidObjectId(accountId, "Invalid account ID");
+
+  const fromDateStr = String(query.fromDate || "").trim();
+  const toDateStr = String(query.toDate || "").trim();
+  const fromStart = fromDateStr ? new Date(`${fromDateStr}T00:00:00.000`) : null;
+  const toEnd = toDateStr ? new Date(`${toDateStr}T23:59:59.999`) : null;
+
+  if (fromStart && Number.isNaN(fromStart.getTime())) {
+    throw new LedgerError("Invalid fromDate format.", 400);
+  }
+  if (toEnd && Number.isNaN(toEnd.getTime())) {
+    throw new LedgerError("Invalid toDate format.", 400);
+  }
+  if (fromStart && toEnd && fromStart > toEnd) {
+    throw new LedgerError("From date cannot be later than To date.", 400);
+  }
 
   const account = await Account.findById(accountId)
     .populate("branch", "branchCode branchName ifscCode")
@@ -220,20 +224,50 @@ export const fetchPortalAccountStatement = async ({ user, accountId }) => {
     );
   }
 
-  const [breakdown, entries] = await Promise.all([
+  const hasDateRange = Boolean(fromStart || toEnd);
+  const entryFilter = { account: account._id };
+  if (hasDateRange) {
+    entryFilter.postedAt = {};
+    if (fromStart) entryFilter.postedAt.$gte = fromStart;
+    if (toEnd) entryFilter.postedAt.$lte = toEnd;
+  }
+
+  const entryLimit = hasDateRange ? 1000 : 200;
+
+  const [breakdown, entries, postRangeAgg] = await Promise.all([
     getAccountBalanceBreakdownPaise(account),
-    LedgerEntry.find({ account: account._id })
+    LedgerEntry.find(entryFilter)
       .populate(
         "transaction",
         "referenceNumber transactionType description status approvedAt"
       )
       .sort({ postedAt: -1, _id: -1 })
-      .limit(200)
+      .limit(entryLimit)
       .lean(),
+    toEnd
+      ? LedgerEntry.aggregate([
+          { $match: { account: account._id, postedAt: { $gt: toEnd } } },
+          {
+            $group: {
+              _id: null,
+              netDeltaPaise: {
+                $sum: {
+                  $cond: [
+                    { $eq: ["$entryType", "credit"] },
+                    "$amountPaise",
+                    { $multiply: ["$amountPaise", -1] },
+                  ],
+                },
+              },
+            },
+          },
+        ])
+      : Promise.resolve([]),
   ]);
 
   const balancePaise = breakdown.ledgerBalancePaise;
-  let runningCursorPaise = balancePaise;
+  const postRangeDeltaPaise = postRangeAgg?.[0]?.netDeltaPaise || 0;
+  let runningCursorPaise = balancePaise - postRangeDeltaPaise;
   const entriesWithRunning = entries.map((e) => {
     const entryRunningPaise = runningCursorPaise;
     const amt = e.amountPaise || 0;
@@ -257,6 +291,71 @@ export const fetchPortalAccountStatement = async ({ user, accountId }) => {
       withdrawableBalance: paiseToRupees(breakdown.withdrawableBalancePaise),
     },
     entries: entriesWithRunning,
+  };
+};
+
+export const buildPortalAccountStatementPdf = async ({
+  user,
+  accountId,
+  query = {},
+}) => {
+  const customerId = getOwnedCustomerId(user);
+  const [{ account, entries }, customer] = await Promise.all([
+    fetchPortalAccountStatement({ user, accountId, query }),
+    Customer.findById(customerId)
+      .select("customerCode fullName dateOfBirth homeBranch")
+      .populate("homeBranch", "branchCode branchName ifscCode")
+      .lean(),
+  ]);
+
+  if (!customer) {
+    throw new LedgerError("Customer profile not found", 404);
+  }
+
+  const search = String(query.search || "").trim().toLowerCase();
+  const entryType = String(query.entryType || "").trim();
+  const fromDate = String(query.fromDate || "").trim();
+  const toDate = String(query.toDate || "").trim();
+
+  const fromMs = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
+  const toMs = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
+
+  const filteredEntries = entries.filter((entry) => {
+    if (entryType && entry.entryType !== entryType) return false;
+    const entryMs = new Date(entry.postedAt || entry.createdAt).getTime();
+    if (fromMs !== null && !Number.isNaN(fromMs) && entryMs < fromMs) return false;
+    if (toMs !== null && !Number.isNaN(toMs) && entryMs > toMs) return false;
+    if (search) {
+      const ref = String(entry.transaction?.referenceNumber || "").toLowerCase();
+      const desc = String(
+        entry.transaction?.description ||
+          entry.transaction?.transactionType ||
+          ""
+      ).toLowerCase();
+      if (!ref.includes(search) && !desc.includes(search)) return false;
+    }
+    return true;
+  });
+
+  const { buffer, hasDob } = await buildProtectedStatementPdfBuffer({
+    customer,
+    account,
+    entries: filteredEntries,
+    filters: { fromDate, toDate, entryType, search },
+  });
+
+  const dateStamp = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+  const safeAccNo = String(account.accountNumber || "account").replace(
+    /[^a-zA-Z0-9_-]/g,
+    ""
+  );
+
+  return {
+    buffer,
+    fileName: `Statement_${safeAccNo}_${dateStamp}.pdf`,
+    accountNumber: account.accountNumber,
+    entryCount: filteredEntries.length,
+    hasDob,
   };
 };
 

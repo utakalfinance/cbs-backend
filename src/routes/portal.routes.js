@@ -6,6 +6,7 @@ import {
   createPortalBeneficiary,
   createPortalTransfer,
   getPortalAccountStatement,
+  getPortalAccountStatementPdf,
   getPortalBeneficiaries,
   getPortalLoans,
   getPortalOverview,
@@ -33,6 +34,11 @@ router.get(
   "/accounts/:accountId/statement",
   authorize(PERMISSIONS.PORTAL_VIEW),
   getPortalAccountStatement
+);
+router.get(
+  "/accounts/:accountId/statement/pdf",
+  authorize(PERMISSIONS.PORTAL_VIEW),
+  getPortalAccountStatementPdf
 );
 router.get(
   "/term-deposits",
