@@ -8,8 +8,11 @@ import {
   getPortalAccountStatement,
   getPortalAccountStatementPdf,
   getPortalBeneficiaries,
+  getPortalFdPdf,
   getPortalLoans,
+  getPortalLoanSchedulePdf,
   getPortalOverview,
+  getPortalRdPdf,
   getPortalTermDeposits,
   getPortalTransfers,
   togglePortalBeneficiaryStatus,
@@ -45,7 +48,22 @@ router.get(
   authorize(PERMISSIONS.PORTAL_VIEW),
   getPortalTermDeposits
 );
+router.get(
+  "/term-deposits/fd/:id/pdf",
+  authorize(PERMISSIONS.PORTAL_VIEW),
+  getPortalFdPdf
+);
+router.get(
+  "/term-deposits/rd/:id/pdf",
+  authorize(PERMISSIONS.PORTAL_VIEW),
+  getPortalRdPdf
+);
 router.get("/loans", authorize(PERMISSIONS.PORTAL_VIEW), getPortalLoans);
+router.get(
+  "/loans/:id/schedule/pdf",
+  authorize(PERMISSIONS.PORTAL_VIEW),
+  getPortalLoanSchedulePdf
+);
 
 router.get(
   "/beneficiaries",

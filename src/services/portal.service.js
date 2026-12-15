@@ -10,6 +10,11 @@ import { LedgerError } from "../utils/LedgerError.js";
 import { paiseToRupees } from "../utils/money.js";
 import { buildProtectedStatementPdfBuffer } from "../utils/statementPdf.js";
 import {
+  buildProtectedFdCertificatePdfBuffer,
+  buildProtectedLoanSchedulePdfBuffer,
+  buildProtectedRdStatementPdfBuffer,
+} from "../utils/productPdf.js";
+import {
   getAccountBalanceBreakdownPaise,
   getAccountBalanceBreakdownsBatch,
   getAccountBalancesPaise,
@@ -382,6 +387,90 @@ export const fetchPortalLoans = async (user) => {
     .populate("disbursementAccount", "accountNumber")
     .sort({ createdAt: -1 })
     .lean();
+};
+
+export const buildPortalFdCertificatePdf = async ({ user, fdId }) => {
+  const customerId = getOwnedCustomerId(user);
+  assertValidObjectId(fdId, "Invalid Fixed Deposit ID");
+
+  const [fd, customer] = await Promise.all([
+    FixedDeposit.findById(fdId).populate("account", "accountNumber").lean(),
+    Customer.findById(customerId)
+      .select("customerCode fullName dateOfBirth homeBranch")
+      .populate("homeBranch", "branchCode branchName ifscCode")
+      .lean(),
+  ]);
+
+  if (!fd) throw new LedgerError("Fixed Deposit not found", 404);
+  if (String(fd.customer) !== String(customerId)) {
+    throw new LedgerError("Access denied: FD does not belong to your profile", 403);
+  }
+  if (!customer) throw new LedgerError("Customer profile not found", 404);
+
+  const { buffer } = await buildProtectedFdCertificatePdfBuffer({ customer, fd });
+  const safeNum = String(fd.fdNumber || "FD").replace(/[^a-zA-Z0-9_-]/g, "");
+  return {
+    buffer,
+    fileName: `FD_Certificate_${safeNum}.pdf`,
+    refNumber: fd.fdNumber,
+  };
+};
+
+export const buildPortalRdStatementPdf = async ({ user, rdId }) => {
+  const customerId = getOwnedCustomerId(user);
+  assertValidObjectId(rdId, "Invalid Recurring Deposit ID");
+
+  const [rd, customer] = await Promise.all([
+    RecurringDeposit.findById(rdId).populate("account", "accountNumber").lean(),
+    Customer.findById(customerId)
+      .select("customerCode fullName dateOfBirth homeBranch")
+      .populate("homeBranch", "branchCode branchName ifscCode")
+      .lean(),
+  ]);
+
+  if (!rd) throw new LedgerError("Recurring Deposit not found", 404);
+  if (String(rd.customer) !== String(customerId)) {
+    throw new LedgerError("Access denied: RD does not belong to your profile", 403);
+  }
+  if (!customer) throw new LedgerError("Customer profile not found", 404);
+
+  const { buffer } = await buildProtectedRdStatementPdfBuffer({ customer, rd });
+  const safeNum = String(rd.rdNumber || "RD").replace(/[^a-zA-Z0-9_-]/g, "");
+  return {
+    buffer,
+    fileName: `RD_Statement_${safeNum}.pdf`,
+    refNumber: rd.rdNumber,
+  };
+};
+
+export const buildPortalLoanSchedulePdf = async ({ user, loanId }) => {
+  const customerId = getOwnedCustomerId(user);
+  assertValidObjectId(loanId, "Invalid Loan ID");
+
+  const [loan, customer] = await Promise.all([
+    Loan.findById(loanId)
+      .populate("loanProduct", "productName productCode")
+      .populate("disbursementAccount", "accountNumber")
+      .lean(),
+    Customer.findById(customerId)
+      .select("customerCode fullName dateOfBirth homeBranch")
+      .populate("homeBranch", "branchCode branchName ifscCode")
+      .lean(),
+  ]);
+
+  if (!loan) throw new LedgerError("Loan not found", 404);
+  if (String(loan.customer) !== String(customerId)) {
+    throw new LedgerError("Access denied: Loan does not belong to your profile", 403);
+  }
+  if (!customer) throw new LedgerError("Customer profile not found", 404);
+
+  const { buffer } = await buildProtectedLoanSchedulePdfBuffer({ customer, loan });
+  const safeNum = String(loan.loanNumber || "LOAN").replace(/[^a-zA-Z0-9_-]/g, "");
+  return {
+    buffer,
+    fileName: `Loan_Schedule_${safeNum}.pdf`,
+    refNumber: loan.loanNumber,
+  };
 };
 
 export const fetchPortalBeneficiaries = async (user) => {
