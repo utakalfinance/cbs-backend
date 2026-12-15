@@ -4,6 +4,7 @@ import LedgerEntry from "../models/LedgerEntry.js";
 import Transaction from "../models/Transaction.js";
 import { postJournalEntry } from "./gl.service.js";
 import { getAccountBalancePaise, LedgerError } from "./ledger.service.js";
+import { scheduleTransactionAlertEmails } from "./transactionNotification.service.js";
 import { classifyLoanDpdAndAsset } from "./loanCalc.service.js";
 import { generateTransactionReference } from "../utils/generateTransactionReference.js";
 import { paiseToRupees } from "../utils/money.js";
@@ -130,6 +131,7 @@ export const postLoanCollectionAccounting = async ({
     );
 
     debitTxId = tx._id;
+    scheduleTransactionAlertEmails(tx._id, session);
   }
 
   const debitCode = paymentMode === "account_debit" ? "2001" : "1001";

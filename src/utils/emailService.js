@@ -14,7 +14,7 @@ const resolveGmailConfig = () => {
     port: 465,
     user: gmailUser,
     pass: gmailPass,
-    fromAddress: `Utkal Finance <${gmailUser}>`,
+    fromAddress: `"New Utkal Finance Ltd." <${gmailUser}>`,
   };
 };
 
@@ -102,16 +102,23 @@ const dotStuffBody = (raw) =>
     .map((line) => (line.startsWith(".") ? `.${line}` : line))
     .join("\r\n");
 
+const encodeMimeHeader = (value = "") => {
+  const clean = String(value).replace(/[\r\n]/g, "");
+  if (/^[\x20-\x7E]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+};
+
 const buildMimeMessage = ({ from, to, subject, text, html }) => {
   const boundary = `nidhi-${crypto.randomBytes(12).toString("hex")}`;
   const cleanFrom = String(from).replace(/[\r\n]/g, "");
   const cleanTo = String(to).replace(/[\r\n]/g, "");
-  const cleanSubject = String(subject).replace(/[\r\n]/g, "");
+  const cleanSubject = encodeMimeHeader(subject);
 
   return [
     `From: ${cleanFrom}`,
     `To: ${cleanTo}`,
     `Subject: ${cleanSubject}`,
+    `Message-ID: <${crypto.randomUUID()}@utkalfinance.local>`,
     `Date: ${new Date().toUTCString()}`,
     `MIME-Version: 1.0`,
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
@@ -280,6 +287,8 @@ export const MANDATORY_SECURITY_ACCOUNT_EVENTS = new Set([
   "dormant",
   "closed",
   "nominee_updated",
+  "tx_debit",
+  "tx_reversal",
 ]);
 
 export const shouldSendCustomerEmail = (customer, event = "") => {
@@ -491,6 +500,218 @@ export const sendAccountLifecycleEmail = async ({
     };
   } catch (err) {
     console.error(`Failed to send account ${event} email:`, err.message);
+    return {
+      delivered: false,
+      mode: "smtp_error",
+      reason: err.message,
+      mandatoryOverride: Boolean(eligibility.mandatoryOverride),
+    };
+  }
+};
+
+const CHANNEL_LABELS = {
+  cash: "Cash",
+  cheque: "Cheque",
+  internal: "Internal",
+  transfer: "Account Transfer",
+  neft: "NEFT",
+  rtgs: "RTGS",
+  imps: "IMPS",
+  upi: "UPI",
+  system: "System",
+};
+
+const formatInrFromPaise = (paise = 0) => {
+  const rupees = Number(paise || 0) / 100;
+  return `₹${rupees.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+};
+
+export const sendTransactionAlertEmail = async ({
+  customer,
+  account,
+  entryType,
+  amountPaise,
+  availableBalancePaise,
+  ledgerBalancePaise,
+  transaction,
+  postedAt = new Date(),
+}) => {
+  const isReversal =
+    transaction?.category === "reversal" ||
+    transaction?.status === "reversed" ||
+    /\b(reversal|reversed|refund|bounced)\b/i.test(transaction?.description || "");
+
+  const isDebit = entryType === "debit";
+  const eventKey = isReversal ? "tx_reversal" : isDebit ? "tx_debit" : "tx_credit";
+
+  const eligibility = shouldSendCustomerEmail(customer, eventKey);
+  if (!eligibility.allowed) {
+    return {
+      delivered: false,
+      mode: "skipped",
+      reason: eligibility.reason,
+    };
+  }
+
+  const customerName = customer.fullName || "Valued Customer";
+  const maskedAcc = maskAccountForEmail(account?.accountNumber);
+  const amountText = formatInrFromPaise(amountPaise);
+  const availableBalanceText = formatInrFromPaise(availableBalancePaise);
+  const ledgerBalanceText = formatInrFromPaise(ledgerBalancePaise);
+  const refNo = transaction?.referenceNumber || "—";
+  const utrNo = transaction?.utrNumber ? String(transaction.utrNumber).trim() : "";
+  const channelLabel = CHANNEL_LABELS[transaction?.channel] || "Bank Transaction";
+  const description = String(transaction?.description || "").trim() || channelLabel;
+  const branchDoc = account?.branch || customer?.homeBranch;
+  const branchText = branchDoc?.branchName
+    ? `${branchDoc.branchName}${branchDoc.branchCode ? ` (${branchDoc.branchCode})` : ""}`
+    : "";
+
+  const timestamp = new Date(postedAt || Date.now()).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+
+  const actionVerb = isDebit ? "debited from" : "credited to";
+  const typeLabel = isReversal
+    ? isDebit
+      ? "Reversal (Debit)"
+      : "Reversal (Credit)"
+    : isDebit
+      ? "Debit"
+      : "Credit";
+
+  const badgeBg = isReversal ? "#fef3c7" : isDebit ? "#fee2e2" : "#dcfce7";
+  const badgeColor = isReversal ? "#92400e" : isDebit ? "#b91c1c" : "#15803d";
+  const amountColor = isDebit ? "#b91c1c" : "#15803d";
+  const amountPrefix = isDebit ? "-" : "+";
+
+  const subject = isReversal
+    ? `Transaction Reversal Alert: ${amountText} (A/c ${maskedAcc}) — New Utkal Finance Ltd.`
+    : isDebit
+      ? `Debit Alert: ${amountText} debited from A/c ${maskedAcc} — New Utkal Finance Ltd.`
+      : `Credit Alert: ${amountText} credited to A/c ${maskedAcc} — New Utkal Finance Ltd.`;
+
+  const summary = isReversal
+    ? `A reversal of ${amountText} has been ${actionVerb} your account (${maskedAcc}).`
+    : `Your account (${maskedAcc}) has been ${actionVerb} ${amountText}.`;
+
+  const text = [
+    `Dear ${customerName},`,
+    ``,
+    summary,
+    ``,
+    `Transaction Details:`,
+    `Account Number: ${maskedAcc}`,
+    `Transaction Type: ${typeLabel}`,
+    `Amount: ${amountPrefix}${amountText}`,
+    `Mode: ${channelLabel}`,
+    `Description: ${description}`,
+    `Reference No.: ${refNo}`,
+    utrNo ? `UTR / Cheque Ref: ${utrNo}` : null,
+    branchText ? `Branch: ${branchText}` : null,
+    `Available Balance: ${availableBalanceText}`,
+    ledgerBalancePaise !== availableBalancePaise
+      ? `Ledger Balance: ${ledgerBalanceText}`
+      : null,
+    `Date & Time (IST): ${timestamp}`,
+    ``,
+    `If you did not authorize this transaction, please contact your home branch immediately.`,
+    ``,
+    `Regards,`,
+    `New Utkal Finance Ltd.`,
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #1f2937; max-width: 560px; line-height: 1.55;">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
+        <h2 style="color: #0b192c; margin: 0; font-size: 18px;">New Utkal Finance Ltd.</h2>
+        <span style="background: ${badgeBg}; color: ${badgeColor}; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;">
+          ${escapeHtml(typeLabel)}
+        </span>
+      </div>
+      <p style="margin: 0 0 8px 0;">Dear <strong>${escapeHtml(customerName)}</strong>,</p>
+      <p style="margin: 0 0 14px 0;">${escapeHtml(summary)}</p>
+      <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; margin: 14px 0; font-size: 13px;">
+        <table style="width: 100%; border-collapse: collapse;">
+          <tr>
+            <td style="padding: 4px 0; color: #475569;">Account Number</td>
+            <td style="padding: 4px 0; text-align: right; font-weight: 600; font-family: monospace;">${escapeHtml(maskedAcc)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0; color: #475569;">Amount</td>
+            <td style="padding: 4px 0; text-align: right; font-weight: 700; font-size: 15px; color: ${amountColor};">${escapeHtml(amountPrefix + amountText)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0; color: #475569;">Mode / Channel</td>
+            <td style="padding: 4px 0; text-align: right; font-weight: 500;">${escapeHtml(channelLabel)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0; color: #475569;">Description</td>
+            <td style="padding: 4px 0; text-align: right;">${escapeHtml(description)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0; color: #475569;">Reference No.</td>
+            <td style="padding: 4px 0; text-align: right; font-family: monospace;">${escapeHtml(refNo)}</td>
+          </tr>
+          ${
+            utrNo
+              ? `<tr><td style="padding: 4px 0; color: #475569;">UTR / Ref</td><td style="padding: 4px 0; text-align: right; font-family: monospace;">${escapeHtml(utrNo)}</td></tr>`
+              : ""
+          }
+          ${
+            branchText
+              ? `<tr><td style="padding: 4px 0; color: #475569;">Branch</td><td style="padding: 4px 0; text-align: right;">${escapeHtml(branchText)}</td></tr>`
+              : ""
+          }
+          <tr>
+            <td style="padding: 8px 0 4px 0; border-top: 1px solid #e2e8f0; color: #0f172a; font-weight: 600;">Available Balance</td>
+            <td style="padding: 8px 0 4px 0; border-top: 1px solid #e2e8f0; text-align: right; color: #0f172a; font-weight: 700;">${escapeHtml(availableBalanceText)}</td>
+          </tr>
+          ${
+            ledgerBalancePaise !== availableBalancePaise
+              ? `<tr><td style="padding: 2px 0; color: #64748b; font-size: 12px;">Ledger Balance</td><td style="padding: 2px 0; text-align: right; color: #64748b; font-size: 12px;">${escapeHtml(ledgerBalanceText)}</td></tr>`
+              : ""
+          }
+          <tr>
+            <td style="padding: 4px 0; color: #64748b; font-size: 12px;">Date &amp; Time (IST)</td>
+            <td style="padding: 4px 0; text-align: right; color: #64748b; font-size: 12px;">${escapeHtml(timestamp)}</td>
+          </tr>
+        </table>
+      </div>
+      <p style="font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 10px; margin: 12px 0;">
+        <strong>Security Alert:</strong> If you did not authorize this transaction, please contact your home branch immediately. Bank staff will never ask for your password or OTP.
+      </p>
+      <p style="font-size: 12px; color: #64748b; margin-top: 14px;">
+        This is an automated system-generated alert. Please do not reply to this email.<br/>
+        Regards,<br/><strong>New Utkal Finance Ltd.</strong>
+      </p>
+    </div>
+  `;
+
+  try {
+    const result = await sendGmail({
+      to: customer.email,
+      subject,
+      text,
+      html,
+    });
+    return {
+      ...result,
+      mandatoryOverride: Boolean(eligibility.mandatoryOverride),
+    };
+  } catch (err) {
+    console.error(`Failed to send transaction ${eventKey} email:`, err.message);
     return {
       delivered: false,
       mode: "smtp_error",

@@ -7,6 +7,7 @@ import LoanProduct from "../models/LoanProduct.js";
 import Transaction from "../models/Transaction.js";
 import { postJournalEntry } from "./gl.service.js";
 import { LedgerError } from "./ledger.service.js";
+import { scheduleTransactionAlertEmails } from "./transactionNotification.service.js";
 import {
   assessLoanEligibility,
   calculateReducingBalanceEMI,
@@ -818,6 +819,7 @@ export const disburseApprovedLoan = async ({ id, disbursementAccountId, userId }
         );
 
         disbursementTxId = tx._id;
+        scheduleTransactionAlertEmails(tx._id, session);
       }
 
       const creditCode = targetAccount ? "2001" : "1001";

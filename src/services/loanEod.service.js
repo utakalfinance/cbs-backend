@@ -8,6 +8,7 @@ import LoanRepayment from "../models/LoanRepayment.js";
 import Transaction from "../models/Transaction.js";
 import { postJournalEntry } from "./gl.service.js";
 import { getAccountBalancePaise } from "./ledger.service.js";
+import { scheduleTransactionAlertEmails } from "./transactionNotification.service.js";
 import {
   calculateLatePenaltyPaise,
   classifyLoanDpdAndAsset,
@@ -135,6 +136,8 @@ const attemptAutoDebitForLoan = async ({ loanId, triggeredByUserId, now }) => {
         ],
         { session }
       );
+
+      scheduleTransactionAlertEmails(tx._id, session);
 
       const glMap = await loadGlMapForAutoDebit(session);
       let journalDoc = null;

@@ -8,6 +8,7 @@ import {
   assertAccountAllowsOperation,
   assertSufficientWithdrawableBalance,
 } from "./ledgerGuards.service.js";
+import { scheduleTransactionAlertEmails } from "./transactionNotification.service.js";
 
 const resolveAmountPaise = (transaction) => {
   if (
@@ -249,7 +250,9 @@ export const postTransactionToLedger = async ({
   };
 
   if (externalSession) {
-    return executePosting(externalSession);
+    const createdEntries = await executePosting(externalSession);
+    scheduleTransactionAlertEmails(transaction._id, externalSession);
+    return createdEntries;
   }
 
   const session = await mongoose.startSession();
@@ -258,6 +261,7 @@ export const postTransactionToLedger = async ({
     await session.withTransaction(async () => {
       createdEntries = await executePosting(session);
     });
+    scheduleTransactionAlertEmails(transaction._id);
     return createdEntries;
   } finally {
     await session.endSession();
