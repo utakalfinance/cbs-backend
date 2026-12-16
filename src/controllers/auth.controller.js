@@ -63,7 +63,7 @@ const formatAuthUser = (user) => {
 
 export const login = async (req, res) => {
   try {
-    const { email, password, portalType } = req.body;
+    const { email, password } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({
@@ -190,25 +190,6 @@ export const login = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: "Invalid email or password",
-      });
-    }
-
-    const isCustomerUser =
-      user.role === "customer" || user.role === "associate";
-
-    if (portalType === "customer" && !isCustomerUser) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "This is a staff account. Please switch to the Staff CBS tab to sign in.",
-      });
-    }
-
-    if (portalType === "staff" && isCustomerUser) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "This is a customer NetBanking account. Please switch to the Customer NetBanking tab to sign in.",
       });
     }
 

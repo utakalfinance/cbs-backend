@@ -9,6 +9,7 @@ import Transaction from "../models/Transaction.js";
 import { postJournalEntry } from "./gl.service.js";
 import { getAccountBalancePaise } from "./ledger.service.js";
 import { scheduleTransactionAlertEmails } from "./transactionNotification.service.js";
+import { notifyLoanEvent } from "./productNotification.service.js";
 import {
   calculateLatePenaltyPaise,
   classifyLoanDpdAndAsset,
@@ -212,7 +213,7 @@ const attemptAutoDebitForLoan = async ({ loanId, triggeredByUserId, now }) => {
 
       await loan.save({ session });
 
-      await LoanRepayment.create(
+      const [createdRepay] = await LoanRepayment.create(
         [
           {
             receiptNumber: buildReceiptCode("LSI"),
@@ -234,8 +235,21 @@ const attemptAutoDebitForLoan = async ({ loanId, triggeredByUserId, now }) => {
         { session }
       );
 
-      outcome = { status: "success", paidCount: 1, failureReason: "" };
+      outcome = {
+        status: "success",
+        paidCount: 1,
+        failureReason: "",
+        repaymentId: createdRepay?._id || null,
+      };
     });
+
+    if (outcome.status === "success") {
+      notifyLoanEvent({
+        loanId,
+        event: "loan_emi_paid",
+        repaymentId: outcome.repaymentId,
+      });
+    }
 
     if (
       outcome.status === "insufficient_funds" ||

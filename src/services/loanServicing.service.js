@@ -16,6 +16,7 @@ import {
 } from "./loanHelpers.service.js";
 import { generateReferenceCode } from "../utils/generateReferenceCode.js";
 import { paiseToRupees, rupeesToPaise } from "../utils/money.js";
+import { notifyLoanEvent } from "./productNotification.service.js";
 
 const parseIdempotencyKey = (headerKey, bodyKey) => {
   const raw = headerKey ?? bodyKey;
@@ -217,6 +218,12 @@ export const repayEmiInstallment = async ({
       updatedLoanId = loan._id;
     });
 
+    notifyLoanEvent({
+      loanId: updatedLoanId,
+      event: "loan_emi_paid",
+      repaymentId: repaymentDoc?._id || null,
+    });
+
     const populatedLoan = await Loan.findById(updatedLoanId).populate(LOAN_POPULATE);
     return {
       statusCode: 201,
@@ -402,6 +409,12 @@ export const applyPartPrepayment = async ({
       updatedLoanId = loan._id;
     });
 
+    notifyLoanEvent({
+      loanId: updatedLoanId,
+      event: "loan_prepayment",
+      repaymentId: repaymentDoc?._id || null,
+    });
+
     const populatedLoan = await Loan.findById(updatedLoanId).populate(LOAN_POPULATE);
     return {
       statusCode: 201,
@@ -539,6 +552,12 @@ export const applyForeclosure = async ({
 
       repaymentDoc = repay;
       updatedLoanId = loan._id;
+    });
+
+    notifyLoanEvent({
+      loanId: updatedLoanId,
+      event: "loan_foreclosed",
+      repaymentId: repaymentDoc?._id || null,
     });
 
     const populatedLoan = await Loan.findById(updatedLoanId).populate(LOAN_POPULATE);

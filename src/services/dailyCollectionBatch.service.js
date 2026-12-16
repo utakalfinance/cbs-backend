@@ -23,6 +23,7 @@ import {
 } from "./makerChecker.service.js";
 import { generateReferenceCode } from "../utils/generateReferenceCode.js";
 import { generateTransactionReference } from "../utils/generateTransactionReference.js";
+import { notifyLoanEvent, notifyRdEvent } from "./productNotification.service.js";
 import { paiseToRupees, rupeesToPaise } from "../utils/money.js";
 
 export const BATCH_POPULATE = [
@@ -527,6 +528,7 @@ const postRdEntry = async ({
   entry.status = "posted";
   entry.postedTransaction = tx._id;
   entry.postedReceiptNumber = rcpNo;
+  return { rdId: rd._id, installmentNumber: inst.installmentNumber };
 };
 
 const postLoanEmiEntry = async ({
@@ -666,6 +668,7 @@ const postLoanEmiEntry = async ({
   entry.status = "posted";
   entry.postedRepayment = repay._id;
   entry.postedReceiptNumber = repayRcp;
+  return { loanId: loan._id, repaymentId: repay._id };
 };
 
 export const approveCollectionBatchForUser = async ({
@@ -679,6 +682,7 @@ export const approveCollectionBatchForUser = async ({
   const session = await mongoose.startSession();
   try {
     let approvedBatchId = null;
+    let batchNotifications = [];
 
     await session.withTransaction(async () => {
       const now = new Date();
@@ -723,6 +727,7 @@ export const approveCollectionBatchForUser = async ({
       const glMap = new Map(glDocs.map((g) => [g.accountCode, g._id]));
 
       let totalAccruedCommissionPaise = 0;
+      const postCommitNotifications = [];
 
       for (const entry of batch.entries) {
         const assocLabel = `Associate Collection (${batch.associateName}${
@@ -739,7 +744,7 @@ export const approveCollectionBatchForUser = async ({
             session,
           });
         } else if (entry.entryType === "rd_installment") {
-          await postRdEntry({
+          const rdMeta = await postRdEntry({
             entry,
             batch,
             assocLabel,
@@ -747,8 +752,11 @@ export const approveCollectionBatchForUser = async ({
             now,
             session,
           });
+          if (rdMeta) {
+            postCommitNotifications.push({ kind: "rd", ...rdMeta });
+          }
         } else if (entry.entryType === "loan_emi") {
-          await postLoanEmiEntry({
+          const loanMeta = await postLoanEmiEntry({
             entry,
             batch,
             glMap,
@@ -756,6 +764,9 @@ export const approveCollectionBatchForUser = async ({
             now,
             session,
           });
+          if (loanMeta) {
+            postCommitNotifications.push({ kind: "loan", ...loanMeta });
+          }
         }
 
         if (entry.commissionPaise > 0) {
@@ -826,7 +837,25 @@ export const approveCollectionBatchForUser = async ({
       await batch.save({ session });
 
       approvedBatchId = batch._id;
+      batchNotifications = postCommitNotifications;
     });
+
+    for (const item of batchNotifications) {
+      if (item.kind === "rd") {
+        notifyRdEvent({
+          rdId: item.rdId,
+          event: "rd_installment_paid",
+          installmentNumber: item.installmentNumber,
+          paymentMode: "cash",
+        });
+      } else if (item.kind === "loan") {
+        notifyLoanEvent({
+          loanId: item.loanId,
+          event: "loan_emi_paid",
+          repaymentId: item.repaymentId,
+        });
+      }
+    }
 
     return DailyCollectionBatch.findById(approvedBatchId)
       .populate(BATCH_POPULATE)

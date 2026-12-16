@@ -289,6 +289,10 @@ export const MANDATORY_SECURITY_ACCOUNT_EVENTS = new Set([
   "nominee_updated",
   "tx_debit",
   "tx_reversal",
+  "fd_closed",
+  "rd_closed",
+  "loan_rejected",
+  "loan_foreclosed",
 ]);
 
 export const shouldSendCustomerEmail = (customer, event = "") => {
@@ -772,5 +776,118 @@ export const sendPasswordResetOtpEmail = async ({
   } catch (err) {
     console.error("Failed to send password reset OTP email:", err.message);
     return { delivered: false, mode: "smtp_error", reason: err.message };
+  }
+};
+
+export const sendProductNotificationEmail = async ({
+  customer,
+  eventKey,
+  subject,
+  badgeLabel,
+  badgeBg = "#dbeafe",
+  badgeColor = "#1e3a8a",
+  title,
+  summary,
+  rows = [],
+  footerNote = "If you have any questions or did not authorize this activity, please contact your home branch immediately.",
+}) => {
+  const eligibility = shouldSendCustomerEmail(customer, eventKey);
+  if (!eligibility.allowed) {
+    return {
+      delivered: false,
+      mode: "skipped",
+      reason: eligibility.reason,
+    };
+  }
+
+  const customerName = customer.fullName || "Valued Customer";
+  const validRows = rows.filter(
+    (r) => r && r.label && r.value !== undefined && r.value !== null && r.value !== ""
+  );
+
+  const text = [
+    `Dear ${customerName},`,
+    ``,
+    summary,
+    ``,
+    ...validRows.map((r) => `${r.label}: ${r.value}`),
+    ``,
+    footerNote,
+    ``,
+    `Regards,`,
+    `New Utkal Finance Ltd.`,
+  ].join("\n");
+
+  const tableRowsHtml = validRows
+    .map((r) => {
+      const borderStyle = r.divider ? "border-top: 1px solid #e2e8f0; padding-top: 8px;" : "";
+      const valueStyle = [
+        "padding: 4px 0;",
+        borderStyle,
+        "text-align: right;",
+        r.mono ? "font-family: monospace;" : "",
+        r.bold ? "font-weight: 700; color: #0f172a;" : "font-weight: 500; color: #1f2937;",
+        r.color ? `color: ${r.color};` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const labelStyle = [
+        "padding: 4px 0;",
+        borderStyle,
+        r.bold ? "color: #0f172a; font-weight: 600;" : "color: #475569;",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      return `<tr><td style="${labelStyle}">${escapeHtml(r.label)}</td><td style="${valueStyle}">${escapeHtml(String(r.value))}</td></tr>`;
+    })
+    .join("");
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #1f2937; max-width: 560px; line-height: 1.55;">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
+        <h2 style="color: #0b192c; margin: 0; font-size: 18px;">New Utkal Finance Ltd.</h2>
+        <span style="background: ${badgeBg}; color: ${badgeColor}; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;">
+          ${escapeHtml(badgeLabel)}
+        </span>
+      </div>
+      <h3 style="margin: 0 0 10px 0; color: #0f172a; font-size: 15px;">${escapeHtml(title)}</h3>
+      <p style="margin: 0 0 8px 0;">Dear <strong>${escapeHtml(customerName)}</strong>,</p>
+      <p style="margin: 0 0 14px 0;">${escapeHtml(summary)}</p>
+      <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; margin: 14px 0; font-size: 13px;">
+        <table style="width: 100%; border-collapse: collapse;">
+          ${tableRowsHtml}
+        </table>
+      </div>
+      <p style="font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 10px; margin: 12px 0;">
+        <strong>Security Notice:</strong> ${escapeHtml(footerNote)}
+      </p>
+      <p style="font-size: 12px; color: #64748b; margin-top: 14px;">
+        This is an automated system-generated notification. Please do not reply.<br/>
+        Regards,<br/><strong>New Utkal Finance Ltd.</strong>
+      </p>
+    </div>
+  `;
+
+  try {
+    const result = await sendGmail({
+      to: customer.email,
+      subject,
+      text,
+      html,
+    });
+    return {
+      ...result,
+      mandatoryOverride: Boolean(eligibility.mandatoryOverride),
+    };
+  } catch (err) {
+    console.error(`Failed to send product ${eventKey} email:`, err.message);
+    return {
+      delivered: false,
+      mode: "smtp_error",
+      reason: err.message,
+      mandatoryOverride: Boolean(eligibility.mandatoryOverride),
+    };
   }
 };

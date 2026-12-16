@@ -8,6 +8,7 @@ import Transaction from "../models/Transaction.js";
 import { postJournalEntry } from "./gl.service.js";
 import { LedgerError } from "./ledger.service.js";
 import { scheduleTransactionAlertEmails } from "./transactionNotification.service.js";
+import { notifyLoanEvent } from "./productNotification.service.js";
 import {
   assessLoanEligibility,
   calculateReducingBalanceEMI,
@@ -719,6 +720,11 @@ export const decideLoanApplication = async ({
     throw new LedgerError("Loan is not in applied status", 409);
   }
 
+  notifyLoanEvent({
+    loanId: loan._id,
+    event: decision === "approved" ? "loan_approved" : "loan_rejected",
+  });
+
   return loan;
 };
 
@@ -891,6 +897,7 @@ export const disburseApprovedLoan = async ({ id, disbursementAccountId, userId }
       disbursedId = loan._id;
     });
 
+    notifyLoanEvent({ loanId: disbursedId, event: "loan_disbursed" });
     return Loan.findById(disbursedId).populate(LOAN_POPULATE);
   } finally {
     await session.endSession();

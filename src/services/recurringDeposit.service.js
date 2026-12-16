@@ -20,6 +20,7 @@ import {
 } from "./termDepositHelpers.service.js";
 import { generateReferenceCode } from "../utils/generateReferenceCode.js";
 import { paiseToRupees } from "../utils/money.js";
+import { notifyRdEvent } from "./productNotification.service.js";
 
 const computeRDMaturity = (params) => {
   try {
@@ -125,6 +126,7 @@ export const createRecurringDepositForUser = async ({ body, userId }) => {
     createdRdId = rd._id;
   });
 
+  notifyRdEvent({ rdId: createdRdId, event: "rd_opened" });
   return RecurringDeposit.findById(createdRdId).populate(RD_POPULATE);
 };
 
@@ -201,6 +203,7 @@ export const payRDInstallmentForUser = async ({
     await rd.save({ session });
   });
 
+  notifyRdEvent({ rdId: id, event: "rd_installment_paid", installmentNumber: num });
   const rd = await RecurringDeposit.findById(id).populate(RD_POPULATE);
   return { rd, installmentNumber: num };
 };
@@ -323,5 +326,6 @@ export const closeRecurringDepositForUser = async ({
     closedRdId = rd._id;
   });
 
+  notifyRdEvent({ rdId: closedRdId, event: "rd_closed" });
   return RecurringDeposit.findById(closedRdId).populate(RD_POPULATE);
 };

@@ -21,6 +21,7 @@ import {
 } from "./termDepositHelpers.service.js";
 import { generateReferenceCode } from "../utils/generateReferenceCode.js";
 import { paiseToRupees } from "../utils/money.js";
+import { notifyFdEvent } from "./productNotification.service.js";
 
 const computeFDMaturity = (params) => {
   try {
@@ -111,6 +112,7 @@ export const createFixedDepositForUser = async ({ body, userId }) => {
     createdFdId = fd._id;
   });
 
+  notifyFdEvent({ fdId: createdFdId, event: "fd_opened" });
   return FixedDeposit.findById(createdFdId).populate(FD_POPULATE);
 };
 
@@ -212,6 +214,7 @@ export const closeFixedDepositForUser = async ({
     closedFdId = fd._id;
   });
 
+  notifyFdEvent({ fdId: closedFdId, event: "fd_closed" });
   return FixedDeposit.findById(closedFdId).populate(FD_POPULATE);
 };
 
@@ -355,5 +358,6 @@ export const renewFixedDepositForUser = async ({ id, body = {}, userId }) => {
     newFdId = newFd._id;
   });
 
+  notifyFdEvent({ fdId: newFdId, event: "fd_renewed" });
   return FixedDeposit.findById(newFdId).populate(FD_POPULATE);
 };
