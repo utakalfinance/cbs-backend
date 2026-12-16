@@ -1,14 +1,36 @@
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import User from "../models/user.model.js";
 import Customer from "../models/Customer.js";
 import SystemSetting from "../models/SystemSetting.js";
 import generateToken from "../utils/generateToken.js";
 import { clearAuthCookie, getAuthCookieOptions } from "../utils/authCookie.js";
+import { sendPasswordResetOtpEmail } from "../utils/emailService.js";
 import { recordAuditEvent } from "../services/audit.service.js";
 import { getPermissionsForRole } from "../config/permissions.js";
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
+
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_VERIFY_ATTEMPTS = 5;
+const passwordResetOtpStore = new Map();
+
+const hashResetOtp = (email, otp) =>
+  crypto
+    .createHash("sha256")
+    .update(`${String(email).toLowerCase().trim()}:${String(otp).trim()}`)
+    .digest("hex");
+
+const pruneExpiredResetOtps = () => {
+  const now = Date.now();
+  for (const [key, entry] of passwordResetOtpStore.entries()) {
+    if (entry.expiresAt <= now) {
+      passwordResetOtpStore.delete(key);
+    }
+  }
+};
 
 export const validateStrongPassword = (password) => {
   const pwd = String(password || "");
@@ -41,7 +63,7 @@ const formatAuthUser = (user) => {
 
 export const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, portalType } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({
@@ -168,6 +190,25 @@ export const login = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: "Invalid email or password",
+      });
+    }
+
+    const isCustomerUser =
+      user.role === "customer" || user.role === "associate";
+
+    if (portalType === "customer" && !isCustomerUser) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "This is a staff account. Please switch to the Staff CBS tab to sign in.",
+      });
+    }
+
+    if (portalType === "staff" && isCustomerUser) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "This is a customer NetBanking account. Please switch to the Customer NetBanking tab to sign in.",
       });
     }
 
@@ -318,4 +359,207 @@ export const getMe = async (req, res) => {
     success: true,
     user: formatAuthUser(req.user),
   });
+};
+
+export const forgotPassword = async (req, res) => {
+  try {
+    const cleanEmail = String(req.body?.email || "").toLowerCase().trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid registered email address.",
+      });
+    }
+
+    pruneExpiredResetOtps();
+
+    const existing = passwordResetOtpStore.get(cleanEmail);
+    if (existing && Date.now() - existing.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil(
+        (OTP_RESEND_COOLDOWN_MS - (Date.now() - existing.lastSentAt)) / 1000
+      );
+      return res.status(429).json({
+        success: false,
+        message: `Please wait ${waitSec} seconds before requesting another OTP.`,
+      });
+    }
+
+    const genericSuccess = {
+      success: true,
+      message:
+        "If an active account is registered with this email, a 6-digit OTP has been sent.",
+    };
+
+    const user = await User.findOne({ email: cleanEmail })
+      .select("name email role status customer")
+      .lean();
+
+    if (!user || user.status !== "active") {
+      return res.status(200).json(genericSuccess);
+    }
+
+    if ((user.role === "customer" || user.role === "associate") && user.customer) {
+      const customer = await Customer.findById(user.customer)
+        .select("status portalEnabled")
+        .lean();
+      if (!customer || customer.status !== "active" || !customer.portalEnabled) {
+        return res.status(200).json(genericSuccess);
+      }
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const now = Date.now();
+
+    passwordResetOtpStore.set(cleanEmail, {
+      otpHash: hashResetOtp(cleanEmail, otp),
+      expiresAt: now + OTP_EXPIRY_MS,
+      lastSentAt: now,
+      attempts: 0,
+      userId: String(user._id),
+    });
+
+    const mailResult = await sendPasswordResetOtpEmail({
+      to: user.email,
+      name: user.name || "Valued User",
+      otp,
+      expiryMinutes: Math.round(OTP_EXPIRY_MS / 60000),
+    });
+
+    if (!mailResult?.delivered) {
+      passwordResetOtpStore.delete(cleanEmail);
+      return res.status(503).json({
+        success: false,
+        message:
+          "Unable to send OTP email right now. Please try again later or contact your branch.",
+      });
+    }
+
+    await recordAuditEvent({
+      user,
+      module: "auth",
+      action: "PASSWORD_RESET_OTP_SENT",
+      method: req.method,
+      path: "/api/auth/forgot-password",
+      targetId: String(user._id),
+      statusCode: 200,
+      outcome: "success",
+      summary: `Password reset OTP dispatched to ${user.email}`,
+      ipAddress: req.ip || req.socket?.remoteAddress || "",
+      userAgent: req.get("user-agent") || "",
+    });
+
+    return res.status(200).json(genericSuccess);
+  } catch (error) {
+    console.error("Forgot password error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to process password reset request.",
+    });
+  }
+};
+
+export const resetPassword = async (req, res) => {
+  try {
+    const cleanEmail = String(req.body?.email || "").toLowerCase().trim();
+    const cleanOtp = String(req.body?.otp || "").trim();
+    const newPassword = String(req.body?.newPassword || "");
+
+    if (!cleanEmail || !/^\d{6}$/.test(cleanOtp) || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid email, 6-digit OTP, and new password are required.",
+      });
+    }
+
+    const strengthError = validateStrongPassword(newPassword);
+    if (strengthError) {
+      return res.status(400).json({
+        success: false,
+        message: strengthError,
+      });
+    }
+
+    pruneExpiredResetOtps();
+
+    const record = passwordResetOtpStore.get(cleanEmail);
+    if (!record || record.expiresAt <= Date.now()) {
+      passwordResetOtpStore.delete(cleanEmail);
+      return res.status(400).json({
+        success: false,
+        message: "OTP has expired or is invalid. Please request a new OTP.",
+      });
+    }
+
+    const candidateHash = Buffer.from(hashResetOtp(cleanEmail, cleanOtp), "hex");
+    const storedHash = Buffer.from(record.otpHash, "hex");
+    const isValidOtp =
+      candidateHash.length === storedHash.length &&
+      crypto.timingSafeEqual(candidateHash, storedHash);
+
+    if (!isValidOtp) {
+      record.attempts += 1;
+      if (record.attempts >= OTP_MAX_VERIFY_ATTEMPTS) {
+        passwordResetOtpStore.delete(cleanEmail);
+        return res.status(400).json({
+          success: false,
+          message: "Too many invalid OTP attempts. Please request a new OTP.",
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: `Invalid OTP. ${OTP_MAX_VERIFY_ATTEMPTS - record.attempts} attempt(s) remaining.`,
+      });
+    }
+
+    const user = await User.findById(record.userId).select("+password");
+    if (!user || user.status !== "active") {
+      passwordResetOtpStore.delete(cleanEmail);
+      return res.status(400).json({
+        success: false,
+        message: "Unable to reset password for this account.",
+      });
+    }
+
+    const isSameAsOld = await bcrypt.compare(newPassword, user.password);
+    if (isSameAsOld) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be different from your current password.",
+      });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.mustChangePassword = false;
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = null;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    await user.save();
+
+    passwordResetOtpStore.delete(cleanEmail);
+
+    await recordAuditEvent({
+      user,
+      module: "auth",
+      action: "PASSWORD_RESET_SUCCESS",
+      method: req.method,
+      path: "/api/auth/reset-password",
+      targetId: String(user._id),
+      statusCode: 200,
+      outcome: "success",
+      summary: `${user.name} reset password via Email OTP`,
+      ipAddress: req.ip || req.socket?.remoteAddress || "",
+      userAgent: req.get("user-agent") || "",
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Password reset successful. Please sign in with your new password.",
+    });
+  } catch (error) {
+    console.error("Reset password error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to reset password.",
+    });
+  }
 };

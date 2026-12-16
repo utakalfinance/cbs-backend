@@ -720,3 +720,57 @@ export const sendTransactionAlertEmail = async ({
     };
   }
 };
+
+export const sendPasswordResetOtpEmail = async ({
+  to,
+  name = "Valued User",
+  otp,
+  expiryMinutes = 10,
+}) => {
+  const safeName = escapeHtml(name);
+  const safeOtp = escapeHtml(otp);
+  const subject = `Password Reset OTP (${otp}) — New Utkal Finance Ltd.`;
+
+  const text = [
+    `Dear ${name},`,
+    ``,
+    `We received a request to reset your password for New Utkal Finance Ltd.`,
+    ``,
+    `Your One-Time Password (OTP): ${otp}`,
+    `Valid for: ${expiryMinutes} minutes`,
+    ``,
+    `SECURITY NOTICE: Do not share this OTP with anyone, including bank staff. If you did not request a password reset, please ignore this email and contact your home branch immediately.`,
+    ``,
+    `Regards,`,
+    `New Utkal Finance Ltd. Security Team`,
+  ].join("\n");
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #1f2937; max-width: 560px; line-height: 1.55;">
+      <div style="border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 14px;">
+        <h2 style="color: #0b192c; margin: 0; font-size: 18px;">New Utkal Finance Ltd.</h2>
+        <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;">Password Reset Verification</p>
+      </div>
+      <p style="margin: 0 0 8px 0;">Dear <strong>${safeName}</strong>,</p>
+      <p style="margin: 0 0 14px 0;">Use the One-Time Password (OTP) below to reset your account password:</p>
+      <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 18px; margin: 16px 0; text-align: center;">
+        <div style="font-size: 28px; font-weight: 700; letter-spacing: 8px; color: #0b192c; font-family: monospace;">${safeOtp}</div>
+        <p style="margin: 8px 0 0 0; font-size: 12px; color: #475569;">Valid for <strong>${expiryMinutes} minutes</strong> • Single use only</p>
+      </div>
+      <p style="font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 10px; margin: 12px 0;">
+        <strong>Security Alert:</strong> Never share this OTP with anyone. New Utkal Finance staff will never call or message you asking for your OTP or password.
+      </p>
+      <p style="font-size: 12px; color: #64748b; margin-top: 14px;">
+        If you did not request this reset, you can safely ignore this email.<br/>
+        Regards,<br/><strong>New Utkal Finance Ltd. Security Team</strong>
+      </p>
+    </div>
+  `;
+
+  try {
+    return await sendGmail({ to, subject, text, html });
+  } catch (err) {
+    console.error("Failed to send password reset OTP email:", err.message);
+    return { delivered: false, mode: "smtp_error", reason: err.message };
+  }
+};
