@@ -103,6 +103,11 @@ const fixedDepositSchema = new mongoose.Schema(
       default: false,
     },
 
+    maturityReminderSentAt: {
+      type: Date,
+      default: null,
+    },
+
     status: {
       type: String,
       enum: ["active", "matured", "premature_closed", "renewed"],

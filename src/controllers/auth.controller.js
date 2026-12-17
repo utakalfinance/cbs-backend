@@ -2,12 +2,19 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import User from "../models/user.model.js";
 import Customer from "../models/Customer.js";
+import Deposit from "../models/Deposit.js";
+import Withdrawal from "../models/Withdrawal.js";
+import Loan from "../models/Loan.js";
 import SystemSetting from "../models/SystemSetting.js";
 import generateToken from "../utils/generateToken.js";
 import { clearAuthCookie, getAuthCookieOptions } from "../utils/authCookie.js";
 import { sendPasswordResetOtpEmail } from "../utils/emailService.js";
 import { recordAuditEvent } from "../services/audit.service.js";
-import { getPermissionsForRole } from "../config/permissions.js";
+import {
+  buildAccountBranchFilter,
+  resolveUserBranch,
+} from "../services/branchScope.service.js";
+import { getPermissionsForRole, PERMISSIONS } from "../config/permissions.js";
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
@@ -43,7 +50,7 @@ export const validateStrongPassword = (password) => {
   return null;
 };
 
-const formatAuthUser = (user) => {
+const formatAuthUser = (user, sessionTimeoutMinutes = 60) => {
   const isAssociate = Boolean(user.isAssociate || user.role === "associate");
   return {
     id: user._id,
@@ -57,6 +64,7 @@ const formatAuthUser = (user) => {
     customerId: user.customer || null,
     mustChangePassword: Boolean(user.mustChangePassword),
     lastLogin: user.lastLogin || null,
+    sessionTimeoutMinutes: Number(sessionTimeoutMinutes) || 60,
     permissions: getPermissionsForRole(user.role, { isAssociate }),
   };
 };
@@ -194,7 +202,7 @@ export const login = async (req, res) => {
     }
 
     const sysSettings = await SystemSetting.findOne({ configKey: "DEFAULT" })
-      .select("compliance.maintenanceMode")
+      .select("compliance.maintenanceMode compliance.sessionTimeoutMinutes")
       .lean();
     if (sysSettings?.compliance?.maintenanceMode && user.role !== "super_admin") {
       return res.status(503).json({
@@ -235,7 +243,10 @@ export const login = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Login successful",
-      user: formatAuthUser(user),
+      user: formatAuthUser(
+        user,
+        sysSettings?.compliance?.sessionTimeoutMinutes || 60
+      ),
     });
   } catch (error) {
     console.error("Login error:", error);
@@ -301,7 +312,7 @@ export const changePassword = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Password updated successfully.",
-      user: formatAuthUser(user),
+      user: formatAuthUser(user, req.sessionTimeoutMinutes || 60),
     });
   } catch (error) {
     console.error("Change password error:", error);
@@ -338,8 +349,92 @@ export const logout = async (req, res) => {
 export const getMe = async (req, res) => {
   return res.status(200).json({
     success: true,
-    user: formatAuthUser(req.user),
+    user: formatAuthUser(req.user, req.sessionTimeoutMinutes || 60),
   });
+};
+
+export const getPendingCounts = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || ["customer", "associate"].includes(user.role)) {
+      return res.status(200).json({
+        success: true,
+        data: { deposits: 0, withdrawals: 0, reversals: 0, kyc: 0, loans: 0, total: 0 },
+      });
+    }
+
+    const perms = new Set(getPermissionsForRole(user.role, { isAssociate: user.isAssociate }));
+    const hasAny = (...list) => perms.has("*") || list.some((p) => perms.has(p));
+
+    const canDeposits = hasAny(PERMISSIONS.DEPOSIT_APPROVE, PERMISSIONS.DEPOSIT_VIEW);
+    const canWithdrawals = hasAny(PERMISSIONS.WITHDRAWAL_APPROVE, PERMISSIONS.WITHDRAWAL_VIEW);
+    const canDepReversal = hasAny(PERMISSIONS.DEPOSIT_REVERSE);
+    const canWdReversal = hasAny(PERMISSIONS.WITHDRAWAL_REVERSE);
+    const canKyc = hasAny(PERMISSIONS.CUSTOMER_KYC_VERIFY, PERMISSIONS.CUSTOMER_VIEW);
+    const canLoans = hasAny(PERMISSIONS.LOAN_APPROVE, PERMISSIONS.LOAN_VIEW);
+
+    const [accBranchFilter, userBranch] = await Promise.all([
+      canDeposits || canWithdrawals || canDepReversal || canWdReversal
+        ? buildAccountBranchFilter(user)
+        : Promise.resolve({}),
+      canKyc && !hasAny(PERMISSIONS.CUSTOMER_VIEW_ALL_BRANCHES)
+        ? resolveUserBranch(user)
+        : Promise.resolve(null),
+    ]);
+
+    const custFilter = { kycStatus: "pending" };
+    if (userBranch) {
+      custFilter.$or = [{ homeBranch: userBranch._id }, { homeBranch: null }];
+    }
+
+    const [deposits, withdrawals, depReversals, wdReversals, kyc, loans] =
+      await Promise.all([
+        canDeposits
+          ? Deposit.countDocuments({
+              ...accBranchFilter,
+              status: { $in: ["pending", "verified"] },
+            })
+          : Promise.resolve(0),
+        canWithdrawals
+          ? Withdrawal.countDocuments({
+              ...accBranchFilter,
+              status: "pending",
+            })
+          : Promise.resolve(0),
+        canDepReversal
+          ? Deposit.countDocuments({
+              ...accBranchFilter,
+              status: "approved",
+              reversalStatus: "pending",
+            })
+          : Promise.resolve(0),
+        canWdReversal
+          ? Withdrawal.countDocuments({
+              ...accBranchFilter,
+              status: "approved",
+              reversalStatus: "pending",
+            })
+          : Promise.resolve(0),
+        canKyc ? Customer.countDocuments(custFilter) : Promise.resolve(0),
+        canLoans
+          ? Loan.countDocuments({ status: "applied" })
+          : Promise.resolve(0),
+      ]);
+
+    const reversals = depReversals + wdReversals;
+    const total = deposits + withdrawals + reversals + kyc + loans;
+
+    return res.status(200).json({
+      success: true,
+      data: { deposits, withdrawals, reversals, kyc, loans, total },
+    });
+  } catch (error) {
+    console.error("Pending counts error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load pending approval counts.",
+    });
+  }
 };
 
 export const forgotPassword = async (req, res) => {

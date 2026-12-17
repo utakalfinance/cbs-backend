@@ -10,6 +10,7 @@ import { postJournalEntry } from "./gl.service.js";
 import { getAccountBalancePaise } from "./ledger.service.js";
 import { scheduleTransactionAlertEmails } from "./transactionNotification.service.js";
 import { notifyLoanEvent } from "./productNotification.service.js";
+import { runDueReminderEodJob } from "./dueReminderEod.service.js";
 import {
   calculateLatePenaltyPaise,
   classifyLoanDpdAndAsset,
@@ -382,6 +383,19 @@ export const runLoanEodJob = async ({
       }
 
       await loan.save();
+    }
+
+    try {
+      summary.reminders = await runDueReminderEodJob({ asOfDate: now });
+    } catch (reminderErr) {
+      console.error("Due-date reminder EOD pass failed:", reminderErr.message);
+      summary.reminders = {
+        loanEmiSent: 0,
+        rdInstallmentSent: 0,
+        fdMaturitySent: 0,
+        totalSent: 0,
+        error: reminderErr.message,
+      };
     }
   } finally {
     eodRunning = false;

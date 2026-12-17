@@ -16,6 +16,7 @@ const emiInstallmentSchema = new mongoose.Schema(
       default: "pending",
     },
     paidAt: { type: Date, default: null },
+    reminderSentAt: { type: Date, default: null },
   },
   { _id: false }
 );

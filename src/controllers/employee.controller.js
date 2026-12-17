@@ -10,15 +10,20 @@ import { handleServiceError } from "../services/makerChecker.service.js";
 // REGISTER EMPLOYEE + LINKED USER ACCOUNT
 export const createEmployee = async (req, res) => {
   try {
-    const populated = await createEmployeeForUser({
+    const { employee, emailNotification } = await createEmployeeForUser({
       body: req.body,
       actor: req.user,
     });
 
+    const delivered = Boolean(emailNotification?.delivered);
     return res.status(201).json({
       success: true,
-      message: "Employee registered successfully",
-      data: populated,
+      message: delivered
+        ? `Employee registered and welcome credentials sent to ${employee.email}`
+        : "Employee registered successfully (welcome email could not be delivered — share credentials securely)",
+      data: employee,
+      emailSent: delivered,
+      emailNotification,
     });
   } catch (error) {
     return handleServiceError(res, error, {

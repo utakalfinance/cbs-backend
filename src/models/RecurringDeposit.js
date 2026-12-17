@@ -46,6 +46,11 @@ const installmentSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+
+    reminderSentAt: {
+      type: Date,
+      default: null,
+    },
   },
   { _id: false }
 );

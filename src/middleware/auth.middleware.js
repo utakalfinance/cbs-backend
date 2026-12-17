@@ -79,7 +79,9 @@ const protect = async (req, res, next) => {
     }
 
     const nowMs = Date.now();
+    const forceActivityTouch = reqUrl.includes("/auth/me");
     if (
+      forceActivityTouch ||
       !user.lastActiveAt ||
       nowMs - new Date(user.lastActiveAt).getTime() > LAST_ACTIVE_THROTTLE_MS
     ) {
@@ -89,6 +91,7 @@ const protect = async (req, res, next) => {
       );
     }
 
+    req.sessionTimeoutMinutes = timeoutMinutes;
     req.user = user;
     next();
   } catch (error) {

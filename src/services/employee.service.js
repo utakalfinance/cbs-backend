@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import Employee from "../models/Employee.js";
 import User from "../models/user.model.js";
 import { LedgerError } from "../utils/LedgerError.js";
+import { sendStaffWelcomeEmail } from "../utils/emailService.js";
 import { assertValidObjectId } from "./makerChecker.service.js";
 
 const ALLOWED_ROLES = [
@@ -160,6 +161,7 @@ export const createEmployeeForUser = async ({ body, actor }) => {
             branchCode: resolvedBranchCode,
             role,
             status: "active",
+            mustChangePassword: true,
           },
         ],
         { session }
@@ -191,7 +193,24 @@ export const createEmployeeForUser = async ({ body, actor }) => {
       createdEmpId = employee._id;
     });
 
-    return Employee.findById(createdEmpId).populate(EMPLOYEE_POPULATE);
+    const populated = await Employee.findById(createdEmpId).populate(EMPLOYEE_POPULATE);
+
+    const emailNotification = await sendStaffWelcomeEmail({
+      to: normalizedEmail,
+      fullName: fullName.trim(),
+      employeeId: resolvedEmpId,
+      role,
+      branchCode: resolvedBranchCode,
+      branchName: branchName?.trim() || "Main Branch",
+      designation: designation.trim(),
+      temporaryPassword: String(password),
+    });
+
+    console.log(
+      `[staff-welcome] emp=${resolvedEmpId} to=${normalizedEmail} delivered=${Boolean(emailNotification?.delivered)} mode=${emailNotification?.mode || "unknown"}`
+    );
+
+    return { employee: populated, emailNotification };
   } catch (error) {
     rethrowEmployeePersistenceError(error, { duplicateAs409: true });
   } finally {

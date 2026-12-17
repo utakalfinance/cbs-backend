@@ -779,6 +779,90 @@ export const sendPasswordResetOtpEmail = async ({
   }
 };
 
+export const sendStaffWelcomeEmail = async ({
+  to,
+  fullName,
+  employeeId,
+  role,
+  branchCode,
+  branchName,
+  designation,
+  temporaryPassword,
+}) => {
+  if (!to || !String(to).trim()) {
+    return { delivered: false, mode: "skipped", reason: "no_email_on_file" };
+  }
+
+  const safeName = escapeHtml(fullName || "Team Member");
+  const safeEmpId = escapeHtml(employeeId || "—");
+  const safeEmail = escapeHtml(to);
+  const safePwd = escapeHtml(temporaryPassword);
+  const roleLabel = String(role || "employee")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  const branchText = branchCode
+    ? `${branchName ? `${branchName} ` : ""}(${branchCode})`
+    : branchName || "Head Office";
+  const loginUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
+  const subject = `Welcome to New Utkal Finance Ltd. CBS — Staff Credentials (${employeeId})`;
+
+  const text = [
+    `Dear ${fullName || "Team Member"},`,
+    ``,
+    `Your Core Banking System (CBS) staff account has been created.`,
+    ``,
+    `Employee ID: ${employeeId}`,
+    `Role: ${roleLabel}`,
+    designation ? `Designation: ${designation}` : null,
+    `Assigned Branch: ${branchText}`,
+    ``,
+    `Login URL: ${loginUrl}`,
+    `Login Email: ${to}`,
+    `Temporary Password: ${temporaryPassword}`,
+    ``,
+    `SECURITY NOTICE: Please sign in and change your temporary password immediately from My Profile -> Change Password. Do not share your credentials with anyone.`,
+    ``,
+    `Regards,`,
+    `New Utkal Finance Ltd. Administration`,
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #1f2937; max-width: 560px; line-height: 1.55;">
+      <div style="border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 14px;">
+        <h2 style="color: #0b192c; margin: 0; font-size: 18px;">New Utkal Finance Ltd.</h2>
+        <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;">Core Banking System — Staff Onboarding</p>
+      </div>
+      <p style="margin: 0 0 8px 0;">Dear <strong>${safeName}</strong>,</p>
+      <p style="margin: 0 0 14px 0;">Your Core Banking System (CBS) staff access has been provisioned. Below are your onboarding details and temporary login credentials:</p>
+      <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; margin: 14px 0; font-size: 13px;">
+        <p style="margin: 4px 0;"><strong>Employee ID:</strong> <span style="font-family: monospace;">${safeEmpId}</span></p>
+        <p style="margin: 4px 0;"><strong>System Role:</strong> ${escapeHtml(roleLabel)}</p>
+        ${designation ? `<p style="margin: 4px 0;"><strong>Designation:</strong> ${escapeHtml(designation)}</p>` : ""}
+        <p style="margin: 4px 0;"><strong>Assigned Branch:</strong> ${escapeHtml(branchText)}</p>
+        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 10px 0;" />
+        <p style="margin: 4px 0;"><strong>Login URL:</strong> <a href="${escapeHtml(loginUrl)}">${escapeHtml(loginUrl)}</a></p>
+        <p style="margin: 4px 0;"><strong>Login Email:</strong> ${safeEmail}</p>
+        <p style="margin: 4px 0;"><strong>Temporary Password:</strong> <code style="font-size: 14px; background: #fef3c7; padding: 2px 6px; border-radius: 4px;">${safePwd}</code></p>
+      </div>
+      <p style="font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 10px; margin: 12px 0;">
+        <strong>Security Notice:</strong> Please change this temporary password immediately after signing in via <strong>My Profile &rarr; Change Password</strong>. Never share your CBS password or OTP with anyone.
+      </p>
+      <p style="font-size: 12px; color: #64748b; margin-top: 14px;">
+        Regards,<br/><strong>New Utkal Finance Ltd. Administration</strong>
+      </p>
+    </div>
+  `;
+
+  try {
+    return await sendGmail({ to, subject, text, html });
+  } catch (err) {
+    console.error("Failed to send staff welcome email:", err.message);
+    return { delivered: false, mode: "smtp_error", reason: err.message };
+  }
+};
+
 export const sendProductNotificationEmail = async ({
   customer,
   eventKey,
